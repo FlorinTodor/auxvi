@@ -445,6 +445,12 @@ mod xinput {
     /// without a pad.
     #[allow(clippy::type_complexity)]
     pub fn read() -> Option<(u16, u8, u8, [i16; 4])> {
+        #[cfg(feature = "robot")]
+        if crate::robot::on() {
+            let (_, buttons, [left, right]) = crate::robot::state();
+            let [x, y] = crate::robot::stick();
+            return Some((buttons, left, right, [0, 0, x, y]));
+        }
         let get = (*GET.get_or_init(|| unsafe {
             let name: Vec<u16> = "C:\\Windows\\System32\\XInput1_4.dll\0".encode_utf16().collect();
             let module = LoadLibraryW(name.as_ptr());

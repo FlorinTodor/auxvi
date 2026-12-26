@@ -68,6 +68,8 @@ pub struct Api {
     file: PathBuf,
     login: Mutex<Login>,
     agent: ureq::Agent,
+    /// The car's name and its id with Spotify, as last found.
+    device: Mutex<Option<(String, String)>>,
 }
 
 impl Api {
@@ -76,7 +78,7 @@ impl Api {
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
         let text = |name: &str| saved[name].as_str().unwrap_or_default().to_string();
         let login = Login { client_id: text("client_id"), scope: text("scope"), refresh_token: text("refresh_token"), access_token: text("access_token"), expires_at: saved["expires_at"].as_u64().unwrap_or(0), user: text("user"), user_id: text("user_id") };
-        (!login.client_id.is_empty() && !login.refresh_token.is_empty()).then(|| Api { file: file.to_path_buf(), login: Mutex::new(login), agent: agent() })
+        (!login.client_id.is_empty() && !login.refresh_token.is_empty()).then(|| Api { file: file.to_path_buf(), login: Mutex::new(login), agent: agent(), device: Mutex::default() })
     }
 
     pub fn user(&self) -> String {
@@ -191,8 +193,20 @@ impl Api {
     /// Starts `uri` inside `context` (a song in its playlist or album, an episode in its show) on the device
     /// named `device`, so that the rest follows.
     pub fn play_in(&self, context: &str, uri: &str, device: &str) -> Result<(), String> {
+        let known = self.device.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone().filter(|(name, _)| name == device);
+        if let Some((_, id)) = known
+            && self.start_on(&id, context, uri).is_ok()
+        {
+            return Ok(());
+        }
         let devices = self.get("/me/player/devices")?;
         let id = devices["devices"].as_array().and_then(|devices| devices.iter().find(|one| one["name"].as_str() == Some(device))).and_then(|one| one["id"].as_str()).ok_or_else(|| format!("Spotify does not list the device {device}"))?.to_string();
+        self.start_on(&id, context, uri)?;
+        *self.device.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((device.to_string(), id));
+        Ok(())
+    }
+
+    fn start_on(&self, id: &str, context: &str, uri: &str) -> Result<(), String> {
         let token = self.token()?;
         let body = json!({ "context_uri": context, "offset": { "uri": uri } });
         self.agent.put(format!("{API}/me/player/play?device_id={id}")).header("Authorization", format!("Bearer {token}")).header("Content-Type", "application/json").send(body.to_string()).map(|_| ()).map_err(|error| format!("play: {error}"))
@@ -273,7 +287,7 @@ pub fn login_for(scopes: &str, client_id: &str, file: &Path, wait: Duration, ope
     let mut login = Login { client_id: client_id.to_string(), ..Login::default() };
     take(&mut login, &token_call(&agent, &form)?)?;
     save(file, &login)?;
-    let api = Api { file: file.to_path_buf(), login: Mutex::new(login), agent };
+    let api = Api { file: file.to_path_buf(), login: Mutex::new(login), agent, device: Mutex::default() };
     let me = api.get("/me")?;
     {
         let mut login = api.login();

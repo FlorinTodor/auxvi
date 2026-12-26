@@ -20,6 +20,7 @@
 //!                                 touches nothing: says when the window's sessions change (how loud they are
 //!                                 set, whether they run, what they give), also those of its processes that
 //!                                 live on without a window, and for how long it was heard on the speakers
+//!   ytmcheck cost <folder>        how much processor time each look at the window takes, in ms; nothing is touched
 //!   ytmcheck restore <folder>     only gives the window its volume back
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,6 +38,41 @@ const HEARD: f64 = 0.001;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
+/// The processor time of this thread so far, in ms.
+fn spent() -> f64 {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+    let mut times = [FILETIME::default(); 4];
+    let [born, ended, inside, own] = &mut times;
+    unsafe {
+        let _ = GetThreadTimes(GetCurrentThread(), born, ended, inside, own);
+    }
+    times[2..].iter().map(|time| (u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)) as f64 / 10_000.0).sum()
+}
+
+fn cost(profile: &Path) {
+    let first = ytmusic::first_process(profile).unwrap_or_default();
+    let all = desktop::processes();
+    let ours = ytmusic::tree(first, &all);
+    let (kept, theirs) = spotify_radio::kept::count();
+    println!("{} processes on this PC, {} of them the window's; {kept} volumes kept by Windows, {theirs} of them of Edge and Chrome", all.len(), ours.len());
+    let looks: [(&str, &dyn Fn()); 6] = [
+        ("the list of processes", &|| drop(desktop::processes())),
+        ("the first process", &|| _ = ytmusic::first_process(profile)),
+        ("its windows", &|| _ = ytmusic::has_window(first)),
+        ("its processes out of the list", &|| drop(ytmusic::tree(first, &all))),
+        ("its sound sessions", &|| drop(tap::levels(&|pid| ours.contains(&pid)))),
+        ("the volumes Windows keeps", &|| _ = spotify_radio::kept::count()),
+    ];
+    for (name, look) in looks {
+        let (began, at) = (spent(), Instant::now());
+        for _ in 0..200 {
+            look();
+        }
+        println!("{name:32} {:6.2} ms of processor time, {:6.2} ms by the clock", (spent() - began) / 200.0, at.elapsed().as_secs_f64() * 1000.0 / 200.0);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let words: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
@@ -47,7 +83,7 @@ fn main() {
             Err(why) => println!("the window could not be opened: {why}"),
         },
         // For trying it beside someone at the PC: minimised, without taking the front.
-        ["open", folder, "minimised"] => println!("{:?}", ytmusic::open(&profile(folder), 7)),
+        ["open", folder, "minimised"] => println!("{:?}", ytmusic::open(&profile(folder), "https://music.youtube.com/", 7)),
         ["close", folder] => println!("{} window(s) asked to close", ytmusic::close(&profile(folder))),
         ["look", folder] => look(&profile(folder)),
         ["now", folder] => {
@@ -68,6 +104,7 @@ fn main() {
             std::process::exit(3);
         }
 
+        ["cost", folder] => cost(&profile(folder)),
         ["watch", folder, seconds] if seconds.parse::<f64>().is_ok() => watch(&profile(folder), seconds.parse().unwrap_or(10.0)),
         ["restore", folder] => {
             println!("before: {}", levels(folder));

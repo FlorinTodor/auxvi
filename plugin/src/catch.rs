@@ -25,7 +25,7 @@ const ASKED_MOST: usize = 20;
 pub const NO_SONG: &str = "No song to save right now";
 const UNREAD: &str = "The game does not say which song this is";
 const CONNECT_FIRST: &str = "To save songs, connect your library: Settings on the Spotify station";
-pub const LOG_IN_AGAIN: &str = "To save songs, log in once more: Settings on the Spotify station, Spotify library";
+pub const LOG_IN_AGAIN: &str = "To save songs, log in once more: Settings on the Spotify station, Spotify Premium";
 const STILL_LOOKING: &str = "Still looking for the last one";
 
 /// The rows of the game's radio menu: the vehicle's, the radio's, the ones on demand.

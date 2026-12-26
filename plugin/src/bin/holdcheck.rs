@@ -78,7 +78,7 @@ fn main() {
         println!("{ways:?}");
         assert!(ways.sdl && ways.keys);
         assert_eq!(down(&[0, 12, 10]), [0, 10, 12], "put in, and nothing asked for");
-        let panel = Told { hidden: UP | DOWN | RIGHT | A | B, menu: true, stick: Stick::Hidden };
+        let panel = Told { hidden: UP | DOWN | RIGHT | A | B, menu: true, stick: Stick::Hidden, triggers: false };
         hold::ask(panel, true);
         assert_eq!(down(&[]), [13], "in the panel with no thumb on the pad: Left is held");
         assert_eq!(down(&[0, 1, 11, 12, 14]), [13], "the panel's own presses are not seen");
@@ -87,7 +87,7 @@ fn main() {
         assert_eq!(sticks(20000), [7000, 8000, 0, 0], "the right stick is the panel's, the left one the game's");
         hold::ask(panel, false);
         assert_eq!((GetAsyncKeyState(0x25), down(&[])), (i16::MIN, vec![]), "on a keyboard the arrow is held, not the pad's");
-        hold::ask(Told { hidden: DOWN, menu: false, stick: Stick::NoDown }, true);
+        hold::ask(Told { hidden: DOWN, menu: false, stick: Stick::NoDown, triggers: false }, true);
         assert_eq!((sticks(20000), sticks(-20000)), ([7000, 8000, 9000, 0], [7000, 8000, 9000, -20000]), "only its push down is the panel's");
         assert_eq!(down(&[13, 12, 0]), [0, 13], "looked at from outside");
         hold::ask(panel, true);

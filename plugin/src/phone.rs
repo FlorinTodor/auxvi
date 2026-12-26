@@ -23,10 +23,11 @@ use crate::{folder, guard, plugin, vicehook};
 mod rest;
 
 /// The tile's name for VISE, and what the phone writes under it.
-const TILE: &str = "spotify_radio";
-const LABEL: &str = "Spotify";
+/// The two services' tiles, numbered as `prefs::SOURCES`: opening one makes it the source.
+const TILES: [&str; 2] = ["spotify_radio", "youtube_radio"];
+const LABELS: [&str; 2] = ["Spotify", "YouTube Music"];
 const ICON: u32 = 192;
-const ICON_NAME: &str = "spotify_radio_phone_icon";
+const ICON_NAMES: [&str; 2] = ["spotify_radio_phone_icon", "spotify_radio_phone_icon_yt"];
 /// Until the tile is taken it is asked for again this often.
 const ASK_EVERY: Duration = Duration::from_secs(2);
 const SAID_FOR: Duration = Duration::from_millis(2200);
@@ -284,8 +285,13 @@ fn stamp() -> String {
 pub struct Phone {
     /// None when nothing can be painted (the PC has none of the fonts): no tile is asked for then.
     glass: Option<Glass>,
-    icon: Option<game::Picture>,
-    tile: Option<u32>,
+    icons: [Option<game::Picture>; 2],
+    tiles: [Option<u32>; 2],
+    /// Which of the two was opened last, and that it was just now (`take_wanted`).
+    which: usize,
+    wanted: bool,
+    /// Nothing was chosen yet: the app opens on the choice of the source.
+    pub first: bool,
     asked_at: Option<Instant>,
     life: Life,
     /// Where the listener is in the app.
@@ -346,11 +352,16 @@ impl Phone {
         if glass.is_none() {
             vicehook::log("Spotify: phone: none of the fonts we draw with is on this PC: no app on the phone");
         }
-        Phone { glass, icon: None, tile: None, asked_at: None, life: Life::default(), app: App::default(), player: Arc::default(), armed: false, pictures: [None; 3], said: None, up: false, up_since: None, last: None, pressed_at: None, back_at: None, drawn_as: None, read: None, read_at: None, probed_at: None, facts: Facts::default(), before: None, trace: None, targets_at: None, walled_at: None, walls: 0, inside: None, unseen: false, way: 0, poked: None, prompts: Vec::new(), home_said: Vec::new(), home_looked_at: None, shows: 1.0, steady_since: None, turned_at: None }
+        Phone { glass, icons: [None; 2], tiles: [None; 2], which: 0, wanted: false, first: false, asked_at: None, life: Life::default(), app: App::default(), player: Arc::default(), armed: false, pictures: [None; 3], said: None, up: false, up_since: None, last: None, pressed_at: None, back_at: None, drawn_as: None, read: None, read_at: None, probed_at: None, facts: Facts::default(), before: None, trace: None, targets_at: None, walled_at: None, walls: 0, inside: None, unseen: false, way: 0, poked: None, prompts: Vec::new(), home_said: Vec::new(), home_looked_at: None, shows: 1.0, steady_since: None, turned_at: None }
     }
 
     pub fn is_open(&self) -> bool {
         self.life.stage != Stage::Away
+    }
+
+    /// The service whose tile was just opened, once.
+    pub fn take_wanted(&mut self) -> Option<usize> {
+        std::mem::take(&mut self.wanted).then_some(self.which)
     }
 
     /// What was just done is said on the page for a moment.
@@ -381,23 +392,27 @@ impl Phone {
 
     /// The tile is asked for until VISE has taken it; it lands on the grid when the phone next comes up.
     fn ask_for_tile(&mut self) {
-        if self.tile.is_some() || self.asked_at.is_some_and(|at| at.elapsed() < ASK_EVERY) {
+        if self.tiles.iter().all(Option::is_some) || self.asked_at.is_some_and(|at| at.elapsed() < ASK_EVERY) {
             return;
         }
         let first = self.asked_at.replace(Instant::now()).is_none();
-        if self.icon.is_none() {
-            // The station's own sign, round as the phone's icons are.
-            let mut icon = Canvas::new(ICON, ICON);
-            screen::draw_logo(&mut icon, 0.0, 0.0, ICON as f32);
-            self.icon = game::Picture::set(ICON_NAME, ICON, ICON, &icon.pixels);
-        }
-        match self.icon.and_then(|icon| game::add_tile(TILE, LABEL, icon)) {
-            Some((id, status)) => {
-                self.tile = Some(id);
-                vicehook::log(&format!("Spotify: phone: the tile is asked for (number {id}{}): it is on the phone's home screen when the phone next comes up", if status == game::NOT_NOW { ", the phone is down" } else { "" }));
+        for which in 0..TILES.len() {
+            if self.tiles[which].is_some() {
+                continue;
             }
-            None if first => vicehook::log("Spotify: phone: no tile yet (VISE's phone is not ready, or it is older than 0.9): asking again"),
-            None => {}
+            if self.icons[which].is_none() {
+                let mut icon = Canvas::new(ICON, ICON);
+                if which == 1 { crate::ytmusic::draw_sign(&mut icon, 0.0, 0.0, ICON as f32) } else { screen::draw_logo(&mut icon, 0.0, 0.0, ICON as f32) }
+                self.icons[which] = game::Picture::set(ICON_NAMES[which], ICON, ICON, &icon.pixels);
+            }
+            match self.icons[which].and_then(|icon| game::add_tile(TILES[which], LABELS[which], icon)) {
+                Some((id, status)) => {
+                    self.tiles[which] = Some(id);
+                    vicehook::log(&format!("Spotify: phone: the tile {} is asked for (number {id}{}): it is on the phone's home screen when the phone next comes up", LABELS[which], if status == game::NOT_NOW { ", the phone is down" } else { "" }));
+                }
+                None if first => vicehook::log("Spotify: phone: no tile yet (VISE's phone is not ready, or it is older than 0.9): asking again"),
+                None => {}
+            }
         }
     }
 
@@ -536,7 +551,12 @@ impl Phone {
                 self.timing(&format!("the phone is {}{after}", if up { "up" } else { "put away" }));
             }
         }
-        let launched = self.tile.is_some_and(game::opened);
+        let mut launched = false;
+        for (which, tile) in self.tiles.into_iter().enumerate() {
+            if tile.is_some_and(game::opened) {
+                (launched, self.which, self.wanted) = (true, which, true);
+            }
+        }
         let at_wheel = up && game::in_vehicle();
         // Back counts as down for a moment after it was last seen down: the game reads the keys at another
         // moment than this does, and a Back that left the app also put the phone away now and then.
@@ -592,16 +612,17 @@ impl Phone {
         let pose = if in_car { Pose::Car } else { Pose::Foot };
         if step.opened {
             self.app.opened();
+            self.app.choosing = self.first.then_some(if self.which == 1 { crate::prefs::WINDOW } else { crate::prefs::PREMIUM });
             self.armed = false;
             self.said = None;
             self.drawn_as = None;
             (self.shows, self.steady_since) = (1.0, None);
-            let claimed = self.tile.and_then(|tile| game::claim(tile, true, LABEL));
+            let claimed = self.tiles[self.which].and_then(|tile| game::claim(tile, true, LABELS[self.which]));
             vicehook::log(&format!("Spotify: phone: the app is open (VISE answered the claim with {claimed:?})"));
         }
         if let Some(why) = step.closed {
-            if let Some(tile) = self.tile {
-                game::claim(tile, false, LABEL);
+            if let Some(tile) = self.tiles[self.which] {
+                game::claim(tile, false, LABELS[self.which]);
             }
             vicehook::log(match why {
                 Why::Back => "Spotify: phone: the app is closed: back",
@@ -621,7 +642,7 @@ impl Phone {
         if step.opened && tuning.inside {
             // Where the home screen is: from the game's own table of what its scripts registered with the UI;
             // failing that, VISE says it in its log when it is asked for our tile again.
-            let home = game::home().or_else(|| self.icon.and_then(|icon| game::add_tile(TILE, LABEL, icon)).and_then(|(tile, _)| game::home_of(tile)));
+            let home = game::home().or_else(|| self.icons[self.which].and_then(|icon| game::add_tile(TILES[self.which], LABELS[self.which], icon)).and_then(|(tile, _)| game::home_of(tile)));
             match (&mut self.glass, home) {
                 (Some(glass), Some(home)) => {
                     let sprites = glass.app_page(&self.app, library, &self.player, now, look, tuned, "");

@@ -135,18 +135,18 @@ pub(super) fn page(glass: &mut Glass, app: &App, library: &Library, player: &Vie
     let fresh = glass.covers_due();
     // Asked every frame while Search is in view: this is what sends the words off once the typing rests.
     let found = (app.section == SEARCH && app.player.is_none()).then(|| app.search.found(library));
-    let stamp = format!("app {} {} {focus:?} {} {} {} {} {} {} {} {} {:?} {tuned} {said} {:?} {} {:?} {}", crate::larp::on_headphones(), app.stamp(), library.version(), library.connected(), player.version, now.uri, now.title, now.paused, now.shuffle, now.cover, now.app, look.accent, app.search.version(), found.as_ref().map(|(_, state)| state), around.playing);
+    let stamp = format!("app {} {} {focus:?} {} {} {} {} {:?} {} {} {} {:?} {tuned} {said} {:?} {} {:?} {}", crate::larp::on_headphones(), app.stamp(), library.version(), library.connected(), player.version, now.uri, (&now.title, &now.by), now.paused, now.shuffle, now.cover, now.app, look.accent, app.search.version(), found.as_ref().map(|(_, state)| state), around.playing);
     if stamp != glass.painted_for || fresh {
         glass.painted_for = stamp;
         let Glass { fonts, covers, layers, .. } = glass;
         let Layer { canvas, version, .. } = &mut layers[PAGE_LAYER];
-        let mut ink = Ink { canvas, fonts, covers, accent: SPOTIFY, me: library.user().unwrap_or_default() };
+        let mut ink = Ink { canvas, fonts, covers, accent: if crate::ytmusic::chosen() { WHITE } else { SPOTIFY }, me: library.user().unwrap_or_default() };
         paint(&mut ink, app, &around, now, &focus, tuned, said, found.as_ref());
         *version += 1;
     }
 
     let mut sprites = vec![whole(PAGE_LAYER)];
-    if around.playing && app.keyboard.is_none() {
+    if around.playing && app.keyboard.is_none() && app.choosing.is_none() {
         let done = if now.length > 0.0 { (now.seconds / now.length).clamp(0.0, 1.0) as f32 } else { 0.0 };
         if app.player.is_none() {
             // A thin line along the foot of the small bar.
@@ -312,7 +312,7 @@ fn triangle(canvas: &mut Canvas, [a, b, c]: [[f32; 2]; 3], color: Color) {
 /// three books; `filled` for the section in view, drawn in thin lines for the others. `ground` is what
 /// it stands on, for what is cut out of it.
 #[allow(clippy::too_many_arguments)]
-fn section_sign(canvas: &mut Canvas, section: usize, cx: f32, cy: f32, size: f32, color: Color, ground: Color, filled: bool) {
+pub(crate) fn section_sign(canvas: &mut Canvas, section: usize, cx: f32, cy: f32, size: f32, color: Color, ground: Color, filled: bool) {
     let at = |x: f32, y: f32| [cx + x * size, cy + y * size];
     let rect = |x: f32, y: f32, w: f32, h: f32| [(cx + x * size).round() as i32, (cy + y * size).round() as i32, (w * size).round() as i32, (h * size).round() as i32];
     let thin = 0.08 * size;
@@ -342,7 +342,7 @@ fn section_sign(canvas: &mut Canvas, section: usize, cx: f32, cy: f32, size: f32
 }
 
 /// Two lines that cross and end in arrows: shuffle.
-fn shuffle_sign(canvas: &mut Canvas, cx: f32, cy: f32, size: f32, color: Color) {
+pub(crate) fn shuffle_sign(canvas: &mut Canvas, cx: f32, cy: f32, size: f32, color: Color) {
     let at = |x: f32, y: f32| [cx + x * size, cy + y * size];
     let thick = 0.09 * size;
     for way in [1.0, -1.0] {
@@ -352,7 +352,7 @@ fn shuffle_sign(canvas: &mut Canvas, cx: f32, cy: f32, size: f32, color: Color) 
 }
 
 /// A loop with two arrows on it: repeat; with a 1 in it for the one song over again.
-fn repeat_sign(canvas: &mut Canvas, fonts: &Fonts, cx: f32, cy: f32, size: f32, color: Color, one: bool) {
+pub(crate) fn repeat_sign(canvas: &mut Canvas, fonts: &Fonts, cx: f32, cy: f32, size: f32, color: Color, one: bool) {
     let at = |x: f32, y: f32| [cx + x * size, cy + y * size];
     let area = [(cx - 0.46 * size).round() as i32, (cy - 0.3 * size).round() as i32, (0.92 * size).round() as i32, (0.6 * size).round() as i32];
     canvas.ring(area, 0.24 * size, 0.09 * size, color);
@@ -445,7 +445,23 @@ fn under(card: &Entry, me: &str) -> String {
 #[allow(clippy::too_many_arguments)]
 fn paint(ink: &mut Ink, app: &App, around: &Around, now: &Now, focus: &Focus, tuned: bool, said: &str, found: Option<&(Arc<Found>, State)>) {
     ink.canvas.clear();
-    ink.canvas.round([0, 0, W, H], CORNER, GROUND);
+    ink.canvas.round([0, 0, W, H], CORNER, if crate::ytmusic::chosen() { [3, 3, 3, 255] } else { GROUND });
+    if let Some(at) = app.choosing {
+        ink.text(Face::Bold, HEAD, SIDE, HEAD_BASE + 20, WHITE, "Your music");
+        ink.text(Face::Regular, 21.0, SIDE, HEAD_BASE + 52, GREY, "You can change it in the radio menu's Settings.");
+        for (card, name) in crate::prefs::SOURCES.iter().enumerate() {
+            let [x, y, w, h] = [SIDE, 140 + card as i32 * 186, W - 2 * SIDE, 172];
+            if card == at { ink.lifted([x, y, w, h], 14.0) } else { ink.canvas.round([x, y, w, h], 14.0, RAISED) }
+            let (sx, sy) = ((x + 20) as f32, (y + 24) as f32);
+            if card >= 2 { crate::ytmusic::draw_sign(ink.canvas, sx, sy, 60.0) } else { screen::logo(ink.canvas, sx, sy, 60.0) }
+            ink.text(Face::Bold, 27.0, x + 98, y + 50, WHITE, name);
+            ink.text(Face::Bold, 20.0, x + 98, y + 78, GREY, screen::choose_view::DOES[card]);
+            for (line, words) in screen::choose_view::ABOUT[card].iter().enumerate() {
+                ink.text_in(Face::Regular, 20.0, x + 20, y + 118 + line as i32 * 28, w - 40, GREY, words);
+            }
+        }
+        return;
+    }
     let mut said_at = if around.playing { MINI_TOP - 62 } else { FOOT_TOP - 62 };
     if app.player.is_some() {
         match app.sub(around) {
@@ -485,6 +501,10 @@ fn paint(ink: &mut Ink, app: &App, around: &Around, now: &Now, focus: &Focus, tu
 /// The round badge of the listener at the left of a page's top row: a disc with their initial (the demo's
 /// listener, who has no name: D).
 fn badge(ink: &mut Ink, y: i32) {
+    // The other service's app has its own sign there.
+    if crate::ytmusic::chosen() {
+        return crate::ytmusic::draw_sign(ink.canvas, SIDE as f32, y as f32, 44.0);
+    }
     let letter = ink.me.chars().next().map_or("D".to_string(), |letter| letter.to_uppercase().to_string());
     ink.canvas.circle((SIDE + 22) as f32, (y + 22) as f32, 22.0, BADGE);
     ink.text_mid(Face::Bold, 24.0, SIDE + 22, y + 31, INK, &letter);
@@ -891,7 +911,7 @@ fn paint_detail(ink: &mut Ink, detail: &Detail, listing: &Listing, now: &Now, fo
     let top = if buttons { DETAIL_TOP } else { DETAIL_TOP - 64 };
     if listing.rows.is_empty() {
         let words = match (&listing.failed, listing.done) {
-            (Some(_), _) => "Spotify does not list what is in this one",
+            (Some(_), _) => "What is in this one is not listed",
             (None, false) => "Loading...",
             (None, true) => "Nothing in here",
         };
@@ -988,6 +1008,7 @@ fn paint_player(ink: &mut Ink, app: &App, around: &Around, now: &Now, focus: &Fo
         speaker_sign(ink.canvas, middle as f32, (NOW_TOP + NOW_COVER / 2) as f32, 150.0, LIFTED);
         let (what, how) = match now.app {
             soloist::App::NotUsed => ("Nothing is playing", "Pick something in Home or Your Library"),
+            soloist::App::Open if crate::free::chosen() => ("Nothing is playing", "Pick a playlist in Home"),
             soloist::App::Open => ("Nothing is playing", "Play something in the Spotify app"),
             soloist::App::Closed => ("Spotify is not open", "Open Spotify on this PC"),
             soloist::App::WindowOpen => ("Nothing is playing", "Play something in its window"),
@@ -1048,7 +1069,7 @@ fn paint_player(ink: &mut Ink, app: &App, around: &Around, now: &Now, focus: &Fo
             ink.text_in(Face::Regular, 21.0, 104, 889, W - 104 - 70, GREY, &next.by);
             chevron(ink.canvas, (W - 46) as f32, 867.0, 16.0, false, GREY);
         }
-        None => ink.text(Face::Regular, UNDER, 32, 866, DIM, if around.player.queue_known { "Nothing is queued" } else { "The queue shows once your library is connected" }),
+        None => ink.text(Face::Regular, UNDER, 32, 866, DIM, if around.player.queue_known { "Nothing is queued" } else if crate::free::chosen() { "The rest of the playlist follows" } else { "The queue shows once your library is connected" }),
     }
 }
 

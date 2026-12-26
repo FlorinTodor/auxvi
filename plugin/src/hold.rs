@@ -51,6 +51,8 @@ pub struct Told {
     /// The menu's button seen held, whether it is or not.
     pub menu: bool,
     pub stick: Stick,
+    /// LT and RT are kept from the game: with B they turn the volume, not the car.
+    pub triggers: bool,
 }
 
 static HIDDEN: AtomicU16 = AtomicU16::new(0);
@@ -59,6 +61,7 @@ static HIDDEN: AtomicU16 = AtomicU16::new(0);
 static MENU_PAD: AtomicBool = AtomicBool::new(false);
 static MENU_KEY: AtomicBool = AtomicBool::new(false);
 static STICK: AtomicU8 = AtomicU8::new(0);
+static TRIGGERS: AtomicBool = AtomicBool::new(false);
 static ASKED_AT: AtomicU64 = AtomicU64::new(0);
 
 static SDL_REAL: AtomicUsize = AtomicUsize::new(0);
@@ -76,6 +79,7 @@ static TRIED: AtomicBool = AtomicBool::new(false);
 pub fn ask(told: Told, pad: bool) {
     HIDDEN.store(told.hidden, Ordering::Relaxed);
     STICK.store(told.stick as u8, Ordering::Relaxed);
+    TRIGGERS.store(told.triggers, Ordering::Relaxed);
     MENU_PAD.store(told.menu && pad, Ordering::Relaxed);
     MENU_KEY.store(told.menu && !pad, Ordering::Relaxed);
     ASKED_AT.store(if told == Told::default() { 0 } else { now() }, Ordering::Release);
@@ -130,6 +134,8 @@ struct State {
 extern "C" fn sdl_button(pad: *mut c_void, button: i32) -> bool {
     let real: SdlButton = unsafe { std::mem::transmute(SDL_REAL.load(Ordering::Acquire)) };
     let down = real(pad, button);
+    #[cfg(feature = "robot")]
+    let down = if crate::robot::on() { SDL.iter().any(|(bit, number)| *number == button && crate::robot::state().1 & bit != 0) } else { down };
     match SDL.iter().find(|(_, number)| *number == button) {
         Some((bit, _)) => one(down, *bit, MENU_PAD.load(Ordering::Relaxed)),
         None => down,
@@ -139,9 +145,12 @@ extern "C" fn sdl_button(pad: *mut c_void, button: i32) -> bool {
 extern "C" fn sdl_axis(pad: *mut c_void, axis: i32) -> i16 {
     let real: SdlAxis = unsafe { std::mem::transmute(AXIS_REAL.load(Ordering::Acquire)) };
     let value = real(pad, axis);
+    #[cfg(feature = "robot")]
+    let value = if crate::robot::on() { if axis >= 4 { i16::from(crate::robot::state().2[axis as usize & 1]) * 128 } else { match axis { 2 => crate::robot::stick()[0], 3 => -crate::robot::stick()[1], _ => 0 } } } else { value };
     match axis {
         2 if wanted() => stick(value, 0, STICK.load(Ordering::Relaxed)).0,
         3 if wanted() => stick(0, value, STICK.load(Ordering::Relaxed)).1,
+        4 | 5 if wanted() && TRIGGERS.load(Ordering::Relaxed) => 0,
         _ => value,
     }
 }
@@ -149,12 +158,23 @@ extern "C" fn sdl_axis(pad: *mut c_void, axis: i32) -> i16 {
 extern "system" fn xinput_state(slot: u32, state: *mut State) -> u32 {
     let real: XInputState = unsafe { std::mem::transmute(XINPUT_REAL.load(Ordering::Acquire)) };
     let answer = real(slot, state);
+    #[cfg(feature = "robot")]
+    let answer = if crate::robot::on() && !state.is_null() {
+        let (packet, buttons, triggers) = crate::robot::state();
+        unsafe { *state = State { packet, buttons, triggers, left: [0; 2], right: crate::robot::stick() } };
+        if slot == 0 { 0 } else { 1167 }
+    } else {
+        answer
+    };
     if answer == 0 && !state.is_null() && wanted() {
         let state = unsafe { &mut *state };
         state.buttons = edited(state.buttons, HIDDEN.load(Ordering::Relaxed), MENU_PAD.load(Ordering::Relaxed));
         // Up is more here.
         let (x, y) = stick(state.right[0], state.right[1].saturating_neg(), STICK.load(Ordering::Relaxed));
         state.right = [x, y.saturating_neg()];
+        if TRIGGERS.load(Ordering::Relaxed) {
+            state.triggers = [0; 2];
+        }
         // A reader that looks at the packet's number first must not take the edited answer for an old one.
         state.packet = state.packet.wrapping_mul(2).wrapping_add(u32::from(MENU_PAD.load(Ordering::Relaxed)));
     }
@@ -164,6 +184,8 @@ extern "system" fn xinput_state(slot: u32, state: *mut State) -> u32 {
 extern "system" fn key_state(key: i32) -> i16 {
     let real: KeyState = unsafe { std::mem::transmute(KEYS_REAL.load(Ordering::Acquire)) };
     let state = real(key);
+    #[cfg(feature = "robot")]
+    let state = if crate::robot::on() { 0 } else { state };
     let Some((bit, _)) = KEYS.iter().find(|(_, code)| *code == key).filter(|_| wanted()) else {
         return state;
     };

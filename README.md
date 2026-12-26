@@ -1,16 +1,16 @@
-# AuxVI: Spotify in GTA VI's radio menu (GTA 6 PC mod)
+# AuxVI: Spotify and YouTube Music on GTA VI's radio (GTA 6 PC mod)
 
 [![Latest release](https://img.shields.io/github/v/release/MenfaMAN/auxvi?label=release&color=ff6eb4)](https://github.com/MenfaMAN/auxvi/releases/latest)
 [![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-555)](LICENSE)
 
-**Your whole Spotify library, inside GTA VI's (GTA 6) own radio menu. Browse covers, search, pick a song
-and keep driving. A free, open-source mod for the PC version.**
+**Your own playlists on GTA VI's (GTA 6) radio, with free or Premium accounts. Copy a playlist link, press
++ Add playlist in the game, pick a song and keep driving. A free, open-source mod for the PC version.**
 
 **[Website](https://menfaman.github.io/auxvi/)** · **[Download](https://github.com/MenfaMAN/auxvi/releases/latest)** · [Install](#install) · [What you get](#what-you-get) · [Controls](#controls)
 
-**[Watch the film (1:04)](https://youtu.be/lCdJ6ocgB2Q)** · [Short](https://youtube.com/shorts/iV1wqjd-Dho) · [Saving a song from the radio (12 s)](https://youtube.com/shorts/YO6rfU5Qx7M)
+**[Watch the film (1:18)](https://youtu.be/A9PV9_jQxY8)** · **[How to install (53 s)](https://youtu.be/WigmlOBnSEs)** · [Short](https://youtube.com/shorts/h6WOhG_6kD0) · [Saving a song from the radio (12 s)](https://youtube.com/shorts/YO6rfU5Qx7M)
 
-[![Watch the film: Spotify in GTA VI, in the car and on the in-game phone](docs/media/film.jpg)](https://youtu.be/lCdJ6ocgB2Q)
+[![Watch the film: your playlists on GTA VI's radio, in the car and on foot](docs/media/film.jpg)](https://youtu.be/A9PV9_jQxY8)
 
 Most Spotify mods add a station that plays whatever the desktop app is playing: to change the playlist you
 leave the game. **AuxVI puts the library itself in the radio menu.** Hold D-pad Left on the Spotify station
@@ -27,7 +27,9 @@ and your playlists, albums, podcasts and search open right under the radio bar.
   Liked Songs. New in 0.7.0.
 - **Queue from your phone.** Add a song in the Spotify app on your phone and it plays next in the car.
 - **Podcasts too.** Your shows, their episodes and how far you got.
-- **Not on Spotify?** Set **Music from** to YouTube Music in the panel's Settings: the station plays its window. New in 0.8.0.
+- **Spotify and YouTube Music, with free or Premium accounts.** New in 0.9.0: [Spotify Free](#spotify-without-premium) and
+  [YouTube Music](#youtube-music) are picked in the game too, with covers. Copy a playlist's link, press
+  *+ Add playlist*, and it is there. No Spotify app and no browser window has to be open. Their ads still play.
 - **Lyrics on the game's own subtitle line**, in time with the song, in italics and light yellow so they never pass
   for dialogue. Off until you switch them on.
 - **Real radio sound.** It plays through the game's radio, so it sounds like it comes from the car. No overlay:
@@ -37,7 +39,7 @@ and your playlists, albums, podcasts and search open right under the radio bar.
 
 ![Saving a song of GTA VI's own radio to Spotify's Liked Songs](docs/media/catch.gif)
 
-Works with LarpCity, larp-more-better, Clancy, Tequila, victory-bogdy and VODKA: [what was seen on each](#what-you-need).
+Works with Vodka Continued, LarpCity, larp-more-better, Clancy, Tequila, victory-bogdy and VODKA: [what was seen on each](#what-you-need).
 
 *AuxVI was called "Spotify for GTA VI" up to 0.4.0. Same mod, same files: install over the old one and your
 settings and login stay.*
@@ -47,26 +49,24 @@ settings and login stay.*
 > and what happens to your Spotify account and your copy of the game is your own responsibility. Read
 > the [disclaimer](DISCLAIMER.md) before you install; installing means you accept it.
 
-**Two ways to use it, and you can start with the first:**
+**Where does your music come from?** The panel asks once, the first time you open it. You can change it any time in
+Settings, under **Music from**:
 
-- **Nothing to set up.** Have the Spotify app open on the PC. Tune the car to the Spotify station and
-  whatever the app plays comes out of the car radio instead of your speakers, with its cover, pause,
-  next and previous in the radio menu, and lyrics if you switch them on. You pick the music in the
-  Spotify app.
-- **Your library inside the game.** Connect your account once, on the Settings page in the radio
-  menu (a few minutes on Spotify's developer page, which it leads you through). Then your playlists,
-  albums, podcasts and what you played lately are in the radio menu with their covers, picked with
-  the pad, and the Spotify app need not be open.
+| | You pick in the game | You need |
+| --- | --- | --- |
+| **Spotify Premium** | Your whole library: playlists, albums, podcasts, search | Premium, and a few minutes of [connecting](#connect-spotify-once-in-the-game) |
+| **Spotify Free** | Ready-made playlists, and any playlist by its link | A free account, signed in once. Spotify's ads play |
+| **YouTube Free** | Search, playlists, albums, podcasts, and any playlist by its link | YouTube's ads play |
+| **YouTube Premium** | The same, with your own playlists and liked songs | Your account, signed in once. *Not tried yet with a paying account* |
 
-**Or YouTube Music instead of Spotify.** Set **Music from** to YouTube Music on the Settings page. The panel
-then opens YouTube Music's own page in a browser window on the PC, and what you play there comes out of
-the car radio. There is no library in the game for it: [what it does and does not do](#youtube-music).
+**Or connect nothing.** With Spotify Premium chosen and no account connected, the station plays whatever the Spotify app
+on your PC plays, with its cover, pause and next. You pick the music in the app then.
 
 ## Install
 
 **With the set-up program.** Take `AuxVI-Setup.exe` from
 [Releases](https://github.com/MenfaMAN/auxvi/releases/latest) and run it with the game closed. It finds the
-program you start the game with (VODKA, LarpCity, larp-more-better, Clancy, Tequila, victory-bogdy), or you
+program you start the game with (Vodka Continued, VODKA, LarpCity, larp-more-better, Clancy, Tequila, victory-bogdy), or you
 show it the folder. It says what is there and what is missing, fetches the VISE loader if you have none, and
 installs, updates or removes the mod. One small window, no admin rights.
 Windows will warn that it does not know the publisher: the program is not signed (a certificate costs
@@ -82,12 +82,12 @@ not run it, use the zip.
    [What you need](#what-you-need)).
 2. **Unpack the zip.** Take `auxvi-<version>.zip` from
    [Releases](https://github.com/MenfaMAN/auxvi/releases/latest) and unpack it into that same folder. An
-   update is the same: unpack the newer zip over the old files; your settings and your login stay.
+   update by hand is the same: unpack the newer zip over the old files; your settings and your login stay.
+   From 0.9.0 on AuxVI [updates itself](#updates).
 
-**Then play.** Open the Spotify app on the PC, start the game, get in a car, hold the radio button and
-go to the Spotify tile: what the app plays is on the radio. For your library inside the game, go to
-**Settings** in the panel and connect your account, once
-([the steps in full](#connect-spotify-once-in-the-game)).
+**Then play.** Start the game, get in a car, hold the radio button and go to the Spotify tile. Push the right stick
+down, choose where your music comes from, and pick something. YouTube Free plays at once; Spotify Free asks you to sign
+in once; for Spotify Premium there are [a few more steps](#connect-spotify-once-in-the-game).
 
 The zip holds the plugin (`plugins/spotify_radio.asi`), the licence, the disclaimer and an `INSTALL.txt`
 with the same steps. It holds no settings file: the plugin writes `plugins/spotify_radio.ini` with the
@@ -118,7 +118,7 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
 
 ## What you get
 
-- **Works with nothing set up.** With the Spotify app open on the PC, the station plays what the app
+- **Works with nothing connected.** With the Spotify app open on the PC, the station plays what the app
   plays: the app is turned down on your speakers while you listen in the car and gets its volume
   back when you tune away, switch the radio off or leave the game. The radio menu shows what plays
   with its cover, and pauses and skips it. If the app is only the remote for another device (your
@@ -148,11 +148,8 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
   before any other. Without one nothing is saved and it says so, as it does during adverts and talk, and
   for a song you already have. It needs your library connected (below); a login made before this version
   is asked for once more, only when you want this.
-- **YouTube Music, if you prefer it.** In the panel's Settings, set **Music from** to YouTube Music. Its first row
-  opens a YouTube Music window (Microsoft Edge or Chrome); what plays there comes out of the car radio, with its
-  cover, pause and next, and not out of your speakers. You pick the music in that window: YouTube Music gives other
-  programs no library to browse. Its adverts play as they do in the browser. Tried in the game under VODKA, with Edge
-  and without an account; not tried signed in.
+- **Spotify without Premium.** Ready-made playlists, and your own by their link, picked in the game. [More](#spotify-without-premium)
+- **YouTube Music.** Search it and play anything in the panel, with YouTube Free or Premium. [More](#youtube-music)
 - **Music on a bicycle.** Press play on a ride with no radio and your character puts on the headphones they own.
   Seen on a BMX.
 - **"Is it working?"** A chip in Settings opens one page with a green, red or grey line for each part (game version,
@@ -198,8 +195,9 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
   What you set is kept between sessions.
 - **Made for the pad.** Hold D-pad Left, and the right stick moves, `A` picks, `B` goes back. The triggers stay the
   car's. Let go of the radio button and the panel is gone. Keyboard keys exist for all of it.
-- **Light.** With Spotify no browser is run beside the game (YouTube Music is a browser window: see
-  [its cost](#youtube-music)). Inside the game the plugin holds 3 to 4 MB of memory
+- **Light.** It takes about 3 % of one processor core, and no frames that could be measured:
+  [the numbers](#what-it-costs-the-game). With Spotify Premium no browser runs beside the game; Spotify Free and
+  YouTube use a small hidden one, [only while they play](#what-it-costs-the-game). Inside the game the plugin holds 3 to 4 MB of memory
   before its panel is first opened, 8 to 15 MB while the panel is open and 4 to 6 MB once it is closed
   again, and it leaves no pictures with the game while none is shown, beyond a few hundred bytes and
   the phone app's small icon. With your account connected, Spotify's own player beside the game holds
@@ -220,46 +218,92 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
 
 ![Podcast subtitles on the game's own subtitle line](docs/media/subtitles.jpg)
 
+## Updates
+
+From 0.9.0 on AuxVI keeps itself up to date. Once in each run of the game, about three minutes in, it asks GitHub
+for this project's latest release. A newer one is downloaded and put in place **for the next start**; the game you
+are playing is not touched, and the panel says *AuxVI 0.9.1 is ready: it starts with the next launch*.
+
+- **Switch it off** in the panel's Settings (**Automatic updates**), or before the first start with `updates = no` in
+  `plugins/spotify_radio.ini`. Then GitHub is not asked at all.
+- **What is checked:** HTTPS and this repository's own release address only, a later version, the size and the SHA-256
+  GitHub gives for the file, and that it holds a 64-bit plugin of that version. If anything does not fit, nothing is
+  changed. That guards against a broken or swapped download; it trusts this project's GitHub account.
+- **What is changed:** `plugins/spotify_radio.asi`, and the version noted beside it for the set-up program. Your
+  settings and login are not touched. GitHub sees what any download shows it: your IP address and the version you have.
+- **Going back:** the plugin that was replaced is kept in `plugins/spotify_radio/update/`, as `auxvi-<version>.bin`. With
+  the game closed, copy it over `plugins/spotify_radio.asi`, and switch the updates off or it is replaced again.
+- **Left alone:** a plugin you built from the source, one Vice Mods VI or another mod manager put there, and a folder
+  that cannot be written to. `vise.log` has one line starting with `updates:` that says so.
+
+## Spotify without Premium
+
+Choose **Spotify Free**. A window opens to sign in to Spotify, once: a free account will do. Close it and go back to the
+game. Home and Playlists then show some of Spotify's ready-made playlists.
+
+**Add your own.** In Spotify copy a playlist's link (Share, Copy link), then press *+ Add playlist* in the panel. Hold
+the button that selects on one you added to remove it.
+
+- **The first song takes 7 to 30 seconds to start:** Spotify's own player for web pages is started for it, hidden, and
+  closed again when you stop listening.
+- **Spotify's ads play,** and its rules for free accounts hold.
+- **No search and no library** here: those need Premium.
+- Not signed in, only 30 seconds of each song play.
+
 ## YouTube Music
 
-On the Settings page, set **Music from** to **YouTube Music**. The station is then called YouTube Music, and
-the panel has two pages: Home, which shows what plays, and Settings.
+Choose **YouTube Free** and pick something: Home, Search, Playlists, Podcasts and Albums are in the panel, and in the app
+on the game's phone.
 
-1. In the panel press `X` (keyboard: `P`). YouTube Music opens on the PC in a browser window of its own.
-2. Sign in there, or do not, and play something.
-3. Go back to the game. The music comes out of the car radio, and the window is silent on your speakers
-   while you listen. Tune away or leave the car and it is paused and gets its volume back.
+**A playlist by its link.** *+ Add playlist* adds the YouTube or YouTube Music playlist whose link you copied, public or
+unlisted. Hold the button that selects on one you added to remove it.
 
-What works: title, artist and cover, how far the song is, pause, next and previous.
+- **The first song takes about 6 to 25 seconds to start.** YouTube's own player for web pages is started for it, hidden,
+  and closed again when you stop listening.
+- **Ads stay.** The mod does not touch them: they play in the car too, and the panel says so.
+- **Your own playlists** need **YouTube Premium** in *Music from* and a sign-in, once. Not tried yet with a paying account.
+- **Its rules.** YouTube's terms do not allow a player in the background or its sound without its picture, and this is
+  both. The lists are read the way YouTube Music's own page reads them. Nothing is downloaded or saved. YouTube can stop
+  this from working at any time, and if you sign in, the account is your own risk.
 
-What to know first:
+Both use Microsoft Edge, or Google Chrome when there is no Edge, with a profile folder of its own
+(`plugins\spotify_radio\ytmusic`): your own tabs, logins and history are not touched. You sign in on the service's own page
+and the mod never sees your password. To sign out for good, delete that folder with the game closed.
 
-- **No library in the game.** YouTube Music gives other programs none. You pick songs and playlists in its
-  window. Shuffle, repeat and the queue are there too.
-- **Closed during a song it asks first.** YouTube Music's page asks whether to leave it, and plays on until you
-  answer. If you are not listening in the game just then, the window stays silent on your speakers until you
-  have answered.
-- **Ads stay.** The mod does not touch them. When YouTube Music plays an ad, it plays in the car too. (None
-  came up in the tests.)
-- **Its terms.** Moving the sound into a game may strain YouTube's terms of service. The account is yours,
-  and so is that decision. Nothing is downloaded or saved, and no YouTube API is used.
-- **It is a browser window, so it is not light.** Measured once, minimised and playing: 569 MB of private
-  memory in 11 processes, and about 4 % of one processor core. Its profile folder took 471 MB on the disk.
-- **The cover is small.** The browser hands over 120 to 150 pixels, so it looks soft in the panel.
-- **Previous** started the running song over in every test. Going back to the song before was not seen.
-- **Pause before you close the window.** Asked to close during a song it stayed open, did not take the mod's
-  pause, and the music went on aloud on the speakers.
-- **Start it with the window in view.** A page that was opened minimised did not begin to play until the
-  window had been shown once. After that it plays on minimised, and goes on to the next song.
+## What it costs the game
 
-The window uses Microsoft Edge, or Google Chrome when there is no Edge, with a profile folder of its own
-(`plugins\spotify_radio\ytmusic`). So your other tabs are not taken along: a tone played in a second Edge
-window stayed on the speakers and was not in the radio's sound. The mod never sees your login. It never
-closes the window: close it yourself when you are done. To sign out for good, delete that folder.
+**In short: 43 to 65 MB of memory and about 0.2 % of the processor while a song plays with Spotify Free or YouTube Free.**
+The Spotify app on the same PC (i9-14900K) held 497 MB, read the same way. It goes higher for a moment while a song
+loads, and parts of Edge that Windows shares with other programs are not counted.
 
-**Not tried in the game yet.** All of this was run with a check program that asks for the sound as the
-game does (`ytmcheck.exe`), signed out, on one PC with Edge and Chrome 159. Not tried at all: a signed-in
-account, lyrics and the volume keys with this source.
+Measured on 25 December 2026 in the running game (VODKA, i9-14900K, RTX 5080, 2560 x 1440), with the car parked in one
+place and the frame cap and frame generation off, so that anything the mod takes would show. The radio went back and
+forth between the sources, 25 seconds each.
+
+| On the radio | Frames a second (mean of the rounds) | Lowest and highest round | The mod's share of the processor |
+| --- | --- | --- | --- |
+| A station of the game | 37.0 (4 rounds) | 36.3 to 38.2 | 1.8 % of one core |
+| Spotify, panel closed | 37.0 (4 rounds) | 35.9 to 37.9 | 3.2 % of one core |
+| Spotify, panel open | 37.0 (2 rounds) | 36.4 to 37.7 | 3.0 % of one core |
+
+- The mod was loaded in all three. Without it the game was only compared with the cap at 30: 30.0 frames both times, and
+  the whole game took as much of the processor (8.2 cores without the mod, 8.1 with it).
+- 3 % of one core is 0.1 % of that processor as the Task Manager counts it. The game itself takes about eight cores.
+- **The hidden player of Spotify Free and YouTube** comes on top, only while they are used. Read in the game on
+  26 December 2026 (i9-14900K, RTX 3080 Ti):
+
+  | While it plays | Memory in use, on average | Share of the processor |
+  | --- | --- | --- |
+  | YouTube Free | about 55 MB | 5 to 6 % of one core |
+  | Spotify Free | about 65 MB | 8 to 12 % of one core |
+
+  Parts of Edge that other programs share are not in it (40 to 60 MB), and Windows keeps 190 to 275 MB reserved for it. Up to
+  0.8.1 a YouTube Music window held 560 MB. **CPU and RAM** in the panel's Settings shows what it takes right now, and
+  sets how soon it is closed after a pause. Frames were not compared with these two.
+- Memory is a few megabytes: the next section has it in detail.
+- If your frame rate drops with the mod, look at `vise.ini` first: `enable_overlay = false` and `frame_gen_compat = safe`
+  keep frame generation on. If that is not it, [tell us](https://github.com/MenfaMAN/auxvi/issues) your build, processor
+  and graphics card.
 
 ## Memory
 
@@ -322,7 +366,7 @@ on D-pad Left opens its radio menu there too.
 | `B` | `Backspace` | One step back; on the top row: back to the radio menu (keyboard: close) |
 | let go of D-pad left | hold `Backspace` | Close from anywhere |
 | hold `A` + right stick left / right | `PageUp` `PageDown` | Previous / next track |
-| hold `B` + right stick up / down | `[` `]` | Volume |
+| hold `B` + `RT` / `LT` | `]` `[` | Louder / quieter |
 | hold `A` on a song | hold `Enter` | Add it to the queue |
 | hold `B` | hold Left arrow | Back to the game's radio menu |
 
@@ -330,7 +374,7 @@ on D-pad Left opens its radio menu there too.
 
 While you are in the panel the game's radio menu stays open, with the world slowed behind it, until you leave
 the panel. The D-pad, the right stick, `A`, `B`, `X` and `Y` are kept from the game meanwhile; the triggers
-and the left stick are not. Opened with a keyboard, the panel goes by itself a moment after you picked
+(but for the volume, with `B`) and the left stick are not. Opened with a keyboard, the panel goes by itself a moment after you picked
 something to play, after 10 seconds without a press (Settings, "Closes by itself": 5 s, 10 s, 20 s, Until closed), and when
 you tune away, leave the car or open the pause menu.
 
@@ -366,26 +410,26 @@ take up to a quarter of a minute.
 
   | Runner | Seen in the game |
   |---|---|
-  | **VODKA** | Everything on this page (catching a song: at the wheel; YouTube Music: with Edge, not signed in); AuxVI is made on it. Its developer ended VODKA on 24 December 2026. AuxVI needs nothing from its servers and still supports a copy you already have. |
-  | **LarpCity** 1.3.1 | The station on the radio, the Spotify app's sound in the car, the panel under the radio menu, next track. Not tried there: the controller, your own library (the connected way), lyrics, frame generation. |
+  | **VODKA** | Everything on this page (catching a song: at the wheel; Spotify Free and YouTube: with Edge); AuxVI is made on it. Its developer ended VODKA on 24 December 2026. AuxVI needs nothing from its servers and still supports a copy you already have. |
+  | **Vodka Continued** 1.1.1 and 1.0.2 | Builds of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. Not tried there: the Spotify app and your own library, a real controller, lyrics, the phone, frame generation. |
+  | **LarpCity** 1.3.1 and 1.4-rc.4 | A build of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. With earlier versions, on 1.3.1: The station on the radio, the Spotify app's sound in the car, the panel under the radio menu, next track. Not tried there: the controller, your own library (the connected way), lyrics, frame generation. |
   | **Vice Mods VI** (vicemods6.com's app, which starts VODKA with its own VISE Menu) | The same four, with DLSS frame generation still running, and the app's volume given back when the game is closed. Not tried there: the controller, your own library, lyrics. |
-  | **victory-bogdy** 2.5.0 | The same four, with DLSS frame generation still running (seen with the build before 0.3.0). Its engine loads its own ViceHook first, so the plugin's lines are in `mods\ViceHook.log`. Not tried there: the controller, your own library, lyrics. |
-  | **larp-more-better** 0.8.1 | 0.7.0 with VISE 0.9.10, put in by the set-up program: your own library in the panel, its sound in the car, next track, a song added to the queue from outside the game, and catching a song from the game's radio. The station's name line under its tile stays empty there. Not tried: the controller, lyrics, frame generation switched on (the runner starts with it off). |
-  | **Tequila** 0.5.2 | From 0.3.1: the same four, with its spin fix on and its engine started directly. Not tried there: a start through its launcher, the controller, lyrics, frame generation switched on. |
-  | **Clancy** 1.11.0 | The same four (seen with the build 0.3.1 is made from). Not tried there: its launcher, the controller, lyrics, frame generation switched on. |
+  | **victory-bogdy** 2.5.0 | A build of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. **3.1.1, the current one, starts on AMD cards only and was not tried: there is no such card here.** With earlier versions: The same four, with DLSS frame generation still running (seen with the build before 0.3.0). Its engine loads its own ViceHook first, so the plugin's lines are in `mods\ViceHook.log`. Not tried there: the controller, your own library, lyrics. |
+  | **larp-more-better** 0.8.1 | A build of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. Before that: 0.7.0 with VISE 0.9.10, put in by the set-up program: your own library in the panel, its sound in the car, next track, a song added to the queue from outside the game, and catching a song from the game's radio. The station's name line under its tile stays empty there. Not tried: the controller, lyrics, frame generation switched on (the runner starts with it off). |
+  | **Tequila** 0.7.1 and 0.5.2 | 0.9.0 with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. With earlier versions: From 0.3.1: the same four, with its spin fix on and its engine started directly. Not tried there: a start through its launcher, the controller, lyrics, frame generation switched on. |
+  | **Clancy** 1.11.0 | 0.9.0 with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. With earlier versions: The same four (seen with the build 0.3.1 is made from). Not tried there: its launcher, the controller, lyrics, frame generation switched on. |
 
   It talks to the game through VISE, and VISE also runs on CNF-Larp, DILIH, Jaxe, Sousa, LARPSLOP,
   ReVIctory, Vesper and VIctory, so it may well work there, but nobody has tried it: if you do, an
   [issue](https://github.com/MenfaMAN/auxvi/issues) saying how it went is welcome. The loader and the
   `plugins` folder go beside the runner's **engine program**, not its launcher: on VODKA the `app` folder
-  (`vodka.exe`), on LarpCity `Larp\bin` (`larp.exe`), on larp-more-better and Clancy the `bin` folder
+  (`vodka.exe`), on Vodka Continued its own folder (`vodka-continued.exe`), on LarpCity `Larp\bin` (`larp.exe`), on larp-more-better and Clancy the `bin` folder
   (`larp.exe`, `clancy.exe`), on Tequila its own folder (`tequila.exe`), on victory-bogdy the folder of the
   version its launcher starts (`victory-amd.exe`). The set-up program finds it by itself. Windows only (the sound is taken with a Windows API), so not VISE's Linux build.
 - **[VISE](https://github.com/letilav0/VISE)**, the loader the plugin runs under (MIT): runner bundle
   0.9.5, whose core reports itself as 0.7.1. 0.9.10 was tried too, on larp-more-better.
-- **The Spotify app for Windows**, for the way with nothing to set up (tried with the app from the
-  Microsoft Store).
-- For YouTube Music: Microsoft Edge (part of Windows) or Google Chrome. An account is not needed.
+- For Spotify Free and YouTube: Microsoft Edge (part of Windows) or Google Chrome.
+- The Spotify app for Windows only if you connect nothing and want the station to play what the app plays.
 - For your library inside the game: **Spotify Premium**, Spotify's headless player **Soloist** and an
   API key for it from Spotify for Developers. The settings page in the game leads you to both.
 - Windows. To build it yourself also [Rust](https://rustup.rs) and Python 3.11 or later; the
@@ -398,16 +442,15 @@ played in it.
 
 ## Connect Spotify, once, in the game
 
-Get in a car, hold the radio button and go to the Spotify
-tile. With nothing connected yet the panel opens on **Settings**; its first two rows lead you
-through it, one press at a time:
-- **Spotify player.** The first press downloads Spotify's Soloist player and opens the folder to
-  unpack it into. The next opens the key page: make your key there and copy it. Press again and the
-  key is given to the player and taken off the clipboard. Then pick **GTA VI car radio** once in the
-  Spotify app's device list; that pairs the car with your account.
-- **Spotify library.** Spotify wants every listener to have a developer app of their own (one
-  app serves five people at most). The first press opens a page in your browser with the two
-  ways of making yours; choose there, then press the row again:
+This is for **Spotify Premium**. Get in a car, hold the radio button, go to the Spotify tile and choose Spotify Premium
+in the panel. It opens on **Settings**, and the first row, **Spotify Premium**, leads you through four steps. Press it,
+do what it says, press it again:
+1. **The player.** The mod downloads Spotify's own player, Soloist (about 10 MB), from Spotify and puts it in place.
+2. **Your key.** The key page opens: make your key there and copy it. Press the row again and the
+   key is given to the player and taken off the clipboard.
+3. **Your library.** Spotify wants every listener to have a developer app of their own (one
+   app serves five people at most). A page opens in your browser with the two
+   ways of making yours; choose there, then press the row again:
   - **Filled in for you.** Spotify's developer page opens and the form fills itself in (name,
     description, redirect address). You tick the box about Spotify's Developer Terms and press
     **Save**; that agreement is yours to make. The mod reads the new app's Client ID off the page
@@ -426,6 +469,10 @@ through it, one press at a time:
   what you played recently (for Home), to see and start playback on your devices, and to change your library:
   that one is only used to save a song when you press the button for it. No client secret is used, and the login is stored in one
   file on your PC.
+
+4. **Pick the car once.** In the Spotify app on your phone or PC, pick **GTA VI car radio** in the device list.
+
+The row turns green when all of it is there.
 
 The same by hand, if you prefer: `soloist\bin\soloist.exe setup-api-key --data-dir soloist\data`
 and `target\release\spauth.exe login <client id> soloist\library.json`.
@@ -493,12 +540,10 @@ with the loader's overlay on, frame generation goes off.
   Windows audio session down to nothing, and takes that one process's output with WASAPI process
   loopback into the radio. Nothing is decrypted, saved or re-encoded by the plugin; control goes
   through Soloist's local WebSocket.
-- **YouTube Music.** `ytmusic.rs` opens the page as a browser window with a profile folder of its own, which
-  makes it a set of processes of its own. Those are found by that folder, and their sound is taken in the
-  same way (`desktop.rs`). What plays and the buttons go over Windows' media controls. Windows keeps one
-  volume for a program, so a window of your own browser that began to play meanwhile would come up as quiet
-  as the one turned down; `kept.rs` puts that kept volume back (in your user's part of the registry, and only
-  where it is as low as the mod sets it).
+- **Spotify Free and YouTube.** `tube.rs` reads the lists over HTTPS. For the sound it starts Edge or Chrome hidden, with a
+  profile folder of its own, on a page the plugin itself serves on this PC (`tube_page.rs`), which holds the service's
+  official player for other web pages. The sound of just those processes is taken in the same way (`desktop.rs`).
+  `limit.rs` gives back the memory it does not touch.
 - **Library.** Spotify's Web API with a PKCE login of your own app, read on a worker thread; covers are
   kept on disk.
 - **Settings.** The steps of connecting are plain data (`setup.rs`) carried out by `connect.rs`; what

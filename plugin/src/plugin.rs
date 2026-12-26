@@ -84,6 +84,8 @@ pub extern "system" fn DllMain(module: *mut c_void, reason: u32, process_ending:
 
 fn load(module: *mut c_void) {
     folder::set_module(module);
+    #[cfg(feature = "robot")]
+    crate::robot::start();
     if vicehook::register(module, run) && !vicehook::on_keys(keys::on_key) {
         vicehook::log("this ViceHook has no key events: the keys of the station will not work");
     }
@@ -116,6 +118,7 @@ extern "C" fn run() {
     if !larp::install(base, Source { fill }) {
         return;
     }
+    vicehook::log(crate::update::MARK);
     let (config, unknown) = Config::load(&folder::plugin().join(config::FILE));
     let unknown = crate::mem::take(unknown);
     for line in unknown {
@@ -143,7 +146,9 @@ extern "C" fn run() {
         }
         {
             let library = library.clone();
+            let picks = library.clone();
             work(move || library.run(&SHUTDOWN));
+            work(move || picks.run_picks(&SHUTDOWN));
         }
         let covers = Arc::new(Covers::new(folder::data().join(SPOTIFY_COVERS)));
         for _ in 0..COVER_FETCHERS {
@@ -162,7 +167,7 @@ extern "C" fn run() {
             .get_or_init(|| {
                 let sound = Sound::new(Arc::new(Soloist::new(settings, vicehook::log)), app);
                 Arc::new(match window {
-                    Some(window) => sound.and_window(window),
+                    Some(window) => sound.and_window(window, folder::data(), vicehook::log),
                     None => sound,
                 })
             })
@@ -216,7 +221,7 @@ extern "C" fn run() {
         });
         let connect = Connect::new(sound.clone(), library.clone(), folder, login_file, config.spotify_device.clone(), config.demo, vicehook::log);
         let prefs_file = folder::data().join(SPOTIFY_SETTINGS);
-        let prefs = Prefs::load(&prefs_file, Prefs { source: config.source, ..Prefs::first(subtitles, config.spotify_gain) });
+        let prefs = Prefs::load(&prefs_file, Prefs { source: config.source, updates: config.updates, ..Prefs::first(subtitles, config.spotify_gain) });
         Car::new(spotify_hash, sound, library, covers, larp::subtitle::available(), config.demo, connect, prefs, prefs_file)
     });
     // What the plugin holds as it starts: the lists and the player are still coming.

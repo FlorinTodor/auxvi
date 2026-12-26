@@ -17,7 +17,7 @@ button.small{font-weight:600;background:#2a2a2a;color:#fff;padding:.25em .9em;ma
 
 <section>
 <h2>A. Have the form filled in for you</h2>
-<p>Press the button, go back to the game and press the <b>Spotify library</b> row again. Your browser opens Spotify's developer page and the form fills itself in. You tick the box about Spotify's Developer Terms and press <b>Save</b>; the app's Client ID is then read off the page and the login opens by itself.</p>
+<p>Press the button, go back to the game and press the <b>Spotify Premium</b> row again. Your browser opens Spotify's developer page and the form fills itself in. You tick the box about Spotify's Developer Terms and press <b>Save</b>; the app's Client ID is then read off the page and the login opens by itself.</p>
 <button id="fill">Fill it in for me</button><span class="done" id="fill-done"></span>
 <small>What does it: a small PowerShell script, <code>connect-app.ps1</code>, in the same folder as this page; you can read it. It looks at pages of developer.spotify.com only, never opens the client secret and sends nothing anywhere. It works in Chrome, Edge, Brave and Opera.</small>
 </section>
@@ -32,7 +32,7 @@ button.small{font-weight:600;background:#2a2a2a;color:#fff;padding:.25em .9em;ma
 <li>If the form asks which API you plan to use, tick <b>Web API</b>.</li>
 <li>Tick <b>I understand and agree with Spotify's Developer Terms of Service and Design Guidelines</b> and press <b>Save</b>.</li>
 <li>On your app's page, copy the <b>Client ID</b> (32 letters and digits) with the copy button beside it. Leave the <b>client secret</b> alone: it is never needed, and nobody should ask you for it.</li>
-<li>Go back to the game and press the <b>Spotify library</b> row again: it takes the Client ID from the clipboard and opens the login.</li>
+<li>Go back to the game and press the <b>Spotify Premium</b> row again: it takes the Client ID from the clipboard and opens the login.</li>
 </ol>
 </section>
 
@@ -53,7 +53,7 @@ function old(text) {
   document.body.removeChild(box);
 }
 document.getElementById("fill").onclick = function () {
-  copy("{fill}", function () { document.getElementById("fill-done").textContent = "Chosen. Now press the Spotify library row in the game."; });
+  copy("{fill}", function () { document.getElementById("fill-done").textContent = "Chosen. Now press the Spotify Premium row in the game."; });
 };
 Array.prototype.forEach.call(document.querySelectorAll("button[data-copy]"), function (button) {
   button.onclick = function () { copy(button.getAttribute("data-copy"), function () { button.textContent = "Copied"; setTimeout(function () { button.textContent = "Copy"; }, 1500); }); };

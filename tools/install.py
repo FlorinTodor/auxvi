@@ -104,6 +104,10 @@ other_radios = yes
 # Your own picture for the tile on the radio menu (a square PNG or JPEG). Empty: the plugin's.
 spotify_logo =
 
+# Once in each run of the game GitHub is asked for a newer AuxVI, which is put in place for the next
+# start. no: it is never asked. What you set on the Settings page in the game wins.
+updates = yes
+
 # yes: the demo's library with something of it made out to play, and no Spotify at all. For a
 # look at the panel before an account is set up, and for screenshots.
 demo = no
@@ -204,6 +208,8 @@ def uninstall(purge, quiet=False):
             shutil.move(kept, path)
     for path in found:
         path.unlink()
+    # The older plugin kept by an update is no setting.
+    shutil.rmtree(APP / "plugins" / "spotify_radio" / "update", ignore_errors=True)
     if purge:
         shutil.rmtree(APP / "plugins" / "spotify_radio", ignore_errors=True)
         # Also when the set-up program installed last: its list does not name the settings file.

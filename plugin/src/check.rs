@@ -127,22 +127,22 @@ fn player(facts: &Facts, take: &str, device: &str) -> Line {
         _ if facts.demo => (State::NotKnown, "Not used in the demo", "The demo does not start Spotify.".to_string()),
         (App::Open, _) => (State::Good, "The Spotify app is open", "The station plays what the Spotify app on this PC plays.".to_string()),
         (App::Closed, _) => (State::ToDo, "The Spotify app is closed", "Open the Spotify app on this PC.".to_string()),
-        (App::WindowOpen, _) => (State::Good, "The YouTube Music window is open", "The station plays what that window plays.".to_string()),
+        (App::WindowOpen, _) => (State::Good, "Ready", "It runs unseen while a song plays, and is closed when you stop listening.".to_string()),
         (App::WindowClosed, _) => (State::ToDo, "The YouTube Music window is closed", format!("Go back and press {take} on the first row of Settings: it opens it.")),
         (App::NotUsed, Player::Ready) => (State::Good, "Connected", "Spotify's own player runs beside the game.".to_string()),
         (App::NotUsed, Player::Starting) => (State::NotKnown, "Starting", "One moment.".to_string()),
         (App::NotUsed, Player::NeedsPairing) => (State::ToDo, "Waiting to be picked", format!("In the Spotify app on your phone or PC, pick {device} in the device list.")),
-        (App::NotUsed, Player::Missing | Player::NeedsKey) => (State::ToDo, "Not set up", format!("Go back and press {take} on Spotify player, the first row of Settings: it takes you through it.")),
+        (App::NotUsed, Player::Missing | Player::NeedsKey) => (State::ToDo, "Not set up", format!("Go back and press {take} on Spotify Premium, the first row of Settings: it takes you through it.")),
         (App::NotUsed, Player::Down) => (State::ToDo, "Not answering", "It is started again every few seconds. If this stays red, restart the game.".to_string()),
     };
     line(if facts.app.is_window() { "YouTube Music" } else { "Spotify player" }, state, value, about)
 }
 
 fn library(facts: &Facts, take: &str) -> Line {
-    let row = "Spotify library, the second row of Settings";
+    let row = "Spotify Premium, the first row of Settings";
     let (state, value, about) = match (&facts.login, facts.answered) {
         _ if facts.demo => (State::NotKnown, "Not used in the demo".to_string(), "The demo shows a library of its own.".to_string()),
-        _ if facts.app.is_window() => (State::Good, "Not needed".to_string(), "With YouTube Music you pick the music in its window.".to_string()),
+        _ if facts.app.is_window() => (State::Good, "Not needed".to_string(), "YouTube Music is browsed without an account. Sign in on the first row of Settings for your own playlists.".to_string()),
         (Login::NoClient | Login::HasClient, _) => (State::ToDo, "Not connected".to_string(), format!("Go back and press {take} on {row}: it takes you through it.")),
         (Login::Failed(_), _) => (State::ToDo, "The login did not work".to_string(), format!("Go back and press {take} on {row}, to try again.")),
         (Login::Waiting, _) => (State::NotKnown, "Waiting for you in the browser".to_string(), "Press Continue to Spotify there, then Agree.".to_string()),

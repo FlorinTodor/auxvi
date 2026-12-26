@@ -125,7 +125,7 @@ fn main() {
         save("03-lite-spotify-closed", &glass, &sprites);
         let mut home = Nav::default();
         go(&mut home, &[Up, Right, Down]);
-        let sprites = settle(&mut glass, &|glass| glass.page(&home, &library, &playing, look, true, "Pick it in the Spotify app, or set up the Spotify player in Settings"));
+        let sprites = settle(&mut glass, &|glass| glass.page(&home, &library, &playing, look, true, spotify_radio::setup::PLAYER_LEFT));
         save("04-lite-no-library", &glass, &sprites);
         STOP.store(true, Ordering::SeqCst);
         return;

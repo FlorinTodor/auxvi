@@ -17,7 +17,8 @@ use crate::cues::{self, Cue};
 
 const SERVICE: &str = "https://lrclib.net/api";
 const AGENT: &str = concat!("AuxVI/", env!("CARGO_PKG_VERSION"), " (a car radio mod; lyrics on the subtitle line)");
-const TIMEOUT: Duration = Duration::from_secs(10);
+/// LRCLIB takes about twelve seconds for a song nobody has asked for lately.
+const TIMEOUT: Duration = Duration::from_secs(20);
 /// A song of which LRCLIB had nothing is asked for again after this long.
 const ASK_AGAIN: Duration = Duration::from_secs(14 * 24 * 3600);
 /// A line stays up until the next one, but no longer than this: a long stretch without singing is bare.
@@ -71,7 +72,8 @@ impl Lyrics {
                 Ok(text) => text,
                 Err(_) if asked_lately(&none) => String::new(),
                 Err(_) => {
-                    let found = fetch(&title, &by, length);
+                    // Asked once more when it did not answer: by then it has the song at hand.
+                    let found = fetch(&title, &by, length).or_else(|_| fetch(&title, &by, length));
                     let _ = match &found {
                         Ok(text) if !text.is_empty() => std::fs::write(&file, text),
                         // Nothing there: not asked again for a while. A failed asking leaves no mark.
@@ -104,6 +106,9 @@ fn file_name(uri: &str) -> Option<String> {
     if let Some(names) = uri.strip_prefix("app:").or_else(|| uri.strip_prefix("demo:")) {
         let number = names.bytes().fold(0xcbf2_9ce4_8422_2325u64, |sum, byte| (sum ^ byte as u64).wrapping_mul(0x0000_0100_0000_01b3));
         return (!names.trim().is_empty()).then(|| format!("app-{number:016x}"));
+    }
+    if let Some(id) = uri.strip_prefix("yt:track:") {
+        return (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))).then(|| format!("yt-{id}"));
     }
     let id = uri.strip_prefix("spotify:track:")?;
     (!id.is_empty() && id.chars().all(|letter| letter.is_ascii_alphanumeric())).then(|| id.to_string())

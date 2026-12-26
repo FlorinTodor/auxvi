@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use crate::tube::Tube;
 use crate::webapi::{Api, Entry};
 
 /// A list older than this is fetched again when it is asked for (what was there shows meanwhile).
@@ -39,7 +40,14 @@ pub struct Listing {
 
 enum Job {
     Fetch(Source),
-    Play { context: String, uri: String, device: String },
+}
+
+/// A song to be started inside its playlist or album, and when it was picked.
+struct Pick {
+    context: String,
+    uri: String,
+    device: String,
+    at: Instant,
 }
 
 pub struct Library {
@@ -47,12 +55,18 @@ pub struct Library {
     api: Mutex<Option<Arc<Api>>>,
     lists: Mutex<HashMap<Source, Arc<Listing>>>,
     jobs: Mutex<VecDeque<Job>>,
+    /// The last pick not started yet. It does not stand in line behind the lists.
+    pick: Mutex<Option<Pick>>,
     /// What could not be started inside its playlist: to be started alone.
     not_started: Mutex<Vec<String>>,
     /// Goes up whenever a list changed, so that what is shown can follow.
     version: AtomicU32,
     /// The source has no library that other programs can read (the YouTube Music window).
     none: bool,
+    /// YouTube Music, when this is its library.
+    tube: Option<Arc<Tube>>,
+    /// Spotify without Premium, when this is its library.
+    free: Option<Arc<crate::free::Free>>,
     log: fn(&str),
 }
 
@@ -64,7 +78,7 @@ impl Library {
             Some(api) => format!("Spotify: the library of {} can be read{}", api.user(), if api.may_play() { "" } else { "; a song picked from a playlist plays alone until spauth login is run again" }),
             None => format!("Spotify: no library login in {} (spauth login makes it): nothing to choose from", file.display()),
         });
-        Library { api: Mutex::new(api.map(Arc::new)), lists: Mutex::default(), jobs: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), none: false, log }
+        Library { api: Mutex::new(api.map(Arc::new)), lists: Mutex::default(), jobs: Mutex::default(), pick: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), none: false, tube: None, free: None, log }
     }
 
     /// The login, for those who ask Spotify other things than lists.
@@ -73,7 +87,7 @@ impl Library {
     }
 
     pub fn connected(&self) -> bool {
-        self.api().is_some()
+        self.tube.is_some() || self.free.is_some() || self.api().is_some()
     }
 
     /// Whose library it is.
@@ -109,6 +123,9 @@ impl Library {
     /// What was played lately, as far as it is known: asked of Spotify only when the listener agreed to
     /// that at their login.
     pub fn recent(&self) -> Arc<Listing> {
+        if self.tube.is_some() {
+            return self.get(&Source::Recent);
+        }
         if self.api().is_some_and(|api| api.may_recent()) { self.get(&Source::Recent) } else { self.lists().get(&Source::Recent).cloned().unwrap_or_default() }
     }
 
@@ -143,6 +160,9 @@ impl Library {
 
     /// The liked songs as something to play and to list.
     pub fn liked_songs(&self) -> Option<String> {
+        if let Some(tube) = &self.tube {
+            return tube.liked_songs();
+        }
         match self.api() {
             Some(api) => api.liked_songs(),
             // A library kept here (the demo's) has them when it has their list.
@@ -172,7 +192,7 @@ impl Library {
         if !self.api().is_some_and(|api| api.may_play()) {
             return false;
         }
-        self.jobs().push_front(Job::Play { context: context.to_string(), uri: uri.to_string(), device: device.to_string() });
+        *self.pick.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Pick { context: context.to_string(), uri: uri.to_string(), device: device.to_string(), at: Instant::now() });
         true
     }
 
@@ -181,9 +201,57 @@ impl Library {
         std::mem::take(&mut *self.not_started.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
     }
 
+    /// Starts what is picked, until `stop`. On a thread of its own, so that no list on its way holds a song up.
+    pub fn run_picks(&self, stop: &AtomicBool) {
+        while !stop.load(Ordering::SeqCst) {
+            let pick = self.pick.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+            let (Some(pick), Some(api)) = (pick, self.api()) else {
+                std::thread::sleep(IDLE);
+                continue;
+            };
+            match api.play_in(&pick.context, &pick.uri, &pick.device) {
+                Ok(()) => (self.log)(&format!("Spotify: Spotify took the pick after {} ms", pick.at.elapsed().as_millis())),
+                Err(error) => {
+                    (self.log)(&format!("Spotify: could not start it inside {} after {} ms: {error}", pick.context, pick.at.elapsed().as_millis()));
+                    self.not_started.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(pick.uri);
+                }
+            }
+        }
+    }
+
     /// Does what was asked, until `stop`. On a thread of its own.
     pub fn run(&self, stop: &AtomicBool) {
         while !stop.load(Ordering::SeqCst) {
+            if let Some(free) = &self.free {
+                if free.take_changed() {
+                    self.show_added(free);
+                }
+                let next = self.jobs().pop_front();
+                match next {
+                    Some(Job::Fetch(Source::Playlists)) => self.set(&Source::Playlists, Listing { rows: free.playlists(), done: true, failed: None, fetched_at: Some(Instant::now()) }),
+                    Some(Job::Fetch(Source::Tracks(of))) => {
+                        let (rows, failed) = match free.tracks(&of) {
+                            Ok(rows) => (rows, None),
+                            Err(error) => (Vec::new(), Some(error)),
+                        };
+                        self.set(&Source::Tracks(of), Listing { rows, done: true, failed, fetched_at: Some(Instant::now()) });
+                    }
+                    Some(Job::Fetch(source)) => self.set(&source, Listing { done: true, fetched_at: Some(Instant::now()), ..Listing::default() }),
+                    _ => std::thread::sleep(IDLE),
+                }
+                continue;
+            }
+            if let Some(tube) = &self.tube {
+                if let Some(gone) = tube.take_links_changed() {
+                    self.show_links(tube, &gone);
+                }
+                let next = self.jobs().pop_front();
+                match next {
+                    Some(Job::Fetch(source)) => self.fetch_tube(tube, &source),
+                    _ => std::thread::sleep(IDLE),
+                }
+                continue;
+            }
             // Without a login there is nothing to ask; one may come.
             let Some(api) = self.api() else {
                 std::thread::sleep(IDLE * 4);
@@ -193,15 +261,86 @@ impl Library {
             let next = self.jobs().pop_front();
             match next {
                 None => std::thread::sleep(IDLE),
-                Some(Job::Play { context, uri, device }) => {
-                    if let Err(error) = api.play_in(&context, &uri, &device) {
-                        (self.log)(&format!("Spotify: could not start it inside {context}: {error}"));
-                        self.not_started.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(uri);
-                    }
-                }
                 Some(Job::Fetch(source)) => self.fetch(api, &source),
             }
         }
+    }
+
+    fn fetch_tube(&self, tube: &Tube, source: &Source) {
+        let before = self.lists().get(source).cloned().unwrap_or_default();
+        let own = tube.signed_in();
+        let fetched = match source {
+            Source::Playlists => tube.playlists(),
+            Source::Shows => tube.shows(),
+            Source::Albums => tube.albums(),
+            Source::Recent => Ok(tube.recent()),
+            Source::Episodes(of) | Source::Tracks(of) => tube.tracks(of),
+        };
+        // It turned out that nobody is signed in: the public lists are asked for instead.
+        if own && !tube.signed_in() {
+            self.jobs().push_front(Job::Fetch(source.clone()));
+            return;
+        }
+        let (rows, failed) = match fetched {
+            Ok(rows) => (rows, None),
+            Err(error) => {
+                (self.log)(&format!("YouTube Music: a list did not come: {error}"));
+                (before.rows.clone(), Some(error))
+            }
+        };
+        let rows = if *source == Source::Playlists { tube.with_links(rows) } else { rows };
+        self.set(source, Listing { rows, done: true, failed, fetched_at: Some(Instant::now()) });
+    }
+
+    /// A playlist was added by its link, or those in `gone` were taken away: shown at once, nothing is asked.
+    /// A list that has not come yet gets them when it does.
+    fn show_links(&self, tube: &Tube, gone: &[String]) {
+        let known = self.lists().get(&Source::Playlists).cloned();
+        if let Some(listing) = known.filter(|listing| listing.done) {
+            let mut listing = listing.as_ref().clone();
+            listing.rows.retain(|row| !gone.contains(&row.uri));
+            listing.rows = tube.with_links(listing.rows);
+            self.set(&Source::Playlists, listing);
+        }
+    }
+
+    /// The same without Premium: the new one stands in the row the moment it is added.
+    fn show_added(&self, free: &crate::free::Free) {
+        let known = self.lists().get(&Source::Playlists).cloned();
+        match known.filter(|listing| listing.done) {
+            Some(listing) => self.set(&Source::Playlists, Listing { rows: free.with_added(&listing.rows), ..listing.as_ref().clone() }),
+            None => self.jobs().push_front(Job::Fetch(Source::Playlists)),
+        }
+    }
+
+    /// Playlists can be added to it by their link: it has the card for that.
+    pub fn takes_links(&self) -> bool {
+        self.free.is_some() || self.tube.is_some()
+    }
+
+    /// Spotify without Premium, when this is its library.
+    pub fn free(&self) -> Option<&Arc<crate::free::Free>> {
+        self.free.as_ref()
+    }
+
+    pub fn of_free(free: Arc<crate::free::Free>, log: fn(&str)) -> Library {
+        Library { free: Some(free), log, ..Library::with(&[]) }
+    }
+
+    /// YouTube Music, when this is its library.
+    pub fn tube(&self) -> Option<&Arc<Tube>> {
+        self.tube.as_ref()
+    }
+
+    /// The listener signed in or out: everything is asked for anew.
+    pub fn forget(&self) {
+        self.lists().clear();
+        self.version.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The playlist, album or show with this URI, where one of the lists has it.
+    pub fn named(&self, uri: &str) -> Option<Entry> {
+        self.lists().values().flat_map(|listing| &listing.rows).find(|row| row.uri == uri).cloned()
     }
 
     fn fetch(&self, api: &Api, source: &Source) {
@@ -219,12 +358,10 @@ impl Library {
             Source::Episodes(show) => api.episodes(show, |mut page| {
                 fresh.rows.append(&mut page);
                 self.set(source, fresh.clone());
-                self.play_waiting(api);
             }),
             Source::Tracks(of) => api.tracks(of, |mut page| {
                 fresh.rows.append(&mut page);
                 self.set(source, fresh.clone());
-                self.play_waiting(api);
             }),
         };
         match fetched {
@@ -256,27 +393,14 @@ impl Library {
         self.jobs.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// What was picked while a long list is still arriving (the liked songs come in many pages) is started
-    /// between its pages, not after its last.
-    fn play_waiting(&self, api: &Api) {
-        loop {
-            let next = {
-                let mut jobs = self.jobs();
-                if matches!(jobs.front(), Some(Job::Play { .. })) { jobs.pop_front() } else { None }
-            };
-            let Some(Job::Play { context, uri, device }) = next else {
-                return;
-            };
-            if let Err(error) = api.play_in(&context, &uri, &device) {
-                (self.log)(&format!("Spotify: could not start it inside {context}: {error}"));
-                self.not_started.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(uri);
-            }
-        }
-    }
-
     /// The library of a source that gives other programs none: always empty.
     pub fn none() -> Library {
         Library { none: true, ..Library::with(&[]) }
+    }
+
+    /// YouTube Music's, which is browsed without a login.
+    pub fn of_tube(tube: Arc<Tube>, log: fn(&str)) -> Library {
+        Library { tube: Some(tube), log, ..Library::with(&[]) }
     }
 
     /// What the phone says where a library that is not connected would be, and what to do about it.
@@ -286,7 +410,7 @@ impl Library {
 
     /// A library with these lists and no Spotify behind it, for tests and previews.
     pub fn with(lists: &[(Source, Vec<Entry>)]) -> Library {
-        let library = Library { api: Mutex::new(None), lists: Mutex::default(), jobs: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), none: false, log: |_| {} };
+        let library = Library { api: Mutex::new(None), lists: Mutex::default(), jobs: Mutex::default(), pick: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), none: false, tube: None, free: None, log: |_| {} };
         for (source, rows) in lists {
             library.set(source, Listing { rows: rows.clone(), done: true, failed: None, fetched_at: Some(Instant::now()) });
         }
@@ -297,6 +421,28 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_playlist_added_by_its_link_is_shown_at_once_and_gone_when_it_is_taken_away() {
+        let folder = std::env::temp_dir().join(format!("library-links-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("my-youtube-playlists.txt"), "yt:playlist:VLPL1\tMine\n").unwrap();
+        let tube = Arc::new(Tube::new(folder.clone(), Arc::new(crate::desktop::Desktop::new(folder.join("note.txt"), 100, |_| {})), |_| {}));
+        let library = Library::of_tube(tube.clone(), |_| {});
+        assert!(library.takes_links() && !Library::with(&[]).takes_links());
+        let titles = || library.lists().get(&Source::Playlists).map(|listing| listing.rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>());
+        // Nothing has come yet: nothing is made up.
+        library.show_links(&tube, &[]);
+        assert_eq!(titles(), None);
+        let row = |id: &str, title: &str| Entry { uri: format!("yt:playlist:VL{id}"), title: title.into(), ..Entry::default() };
+        library.set(&Source::Playlists, Listing { rows: vec![row("PL1", "Theirs"), row("PL2", "Hits")], done: true, ..Listing::default() });
+        library.show_links(&tube, &[]);
+        assert_eq!(titles().unwrap(), ["Mine", "Hits"]);
+        assert!(tube.remove_link("yt:playlist:VLPL1").is_some());
+        library.show_links(&tube, &tube.take_links_changed().unwrap());
+        assert_eq!(titles().unwrap(), ["Hits"]);
+        let _ = std::fs::remove_dir_all(folder);
+    }
 
     #[test]
     fn spotify_answered_only_when_a_list_of_the_listeners_came_and_the_last_one_counts() {

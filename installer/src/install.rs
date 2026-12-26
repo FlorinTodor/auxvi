@@ -440,6 +440,11 @@ pub fn remove(app: &Path, purge: bool, running: bool) -> Result<Done, Fail> {
     if let Some(change) = old.as_ref().and_then(|list| list.vise_ini.as_ref()) {
         undo_vise_ini(app, change, &mut done)?;
     }
+    // The older plugin kept by an update is no setting.
+    let update = app.join(UPDATE);
+    if update.is_dir() {
+        fs::remove_dir_all(&update).map_err(|error| told("remove", &update, error))?;
+    }
     if purge {
         delete(&app.join(PLUGIN_INI))?;
         let own = app.join(OWN_FOLDER);
@@ -768,6 +773,8 @@ mod tests {
                 folder.put(name, bytes);
             }
         });
+        // With the older plugin an update of its own left.
+        folder.put("plugins/spotify_radio/update/auxvi-0.9.0.bin", b"older");
         let done = remove(folder.root(), false, false).expect("removes");
         assert!(done.lines.iter().any(|line| line.contains("is removed")));
         assert_eq!(folder.snapshot(), before);

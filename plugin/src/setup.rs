@@ -68,6 +68,10 @@ pub enum Step {
 /// made in the browser reaches the game. Several words, so that it is never taken for a key.
 pub const FILL: &str = "car radio: fill in my app form";
 
+/// Said when something is picked here while the own player is not set up: the library shows without it,
+/// but only it can play what is picked. Short: the phone shows about 44 letters.
+pub const PLAYER_LEFT: &str = "Not finished: Settings, Spotify Premium";
+
 /// A row of the page: what it is called, where it stands, and what to do about it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -78,43 +82,49 @@ pub struct Row {
     pub good: bool,
 }
 
-/// The player's row. `take` is the name of the button that takes a row, `device` the car's name in the
-/// Spotify app, `folder` where the player's program belongs.
-pub fn player_row(player: &Player, take: &str, device: &str, folder: &str) -> Row {
-    let (state, about) = match player {
-        Player::Missing => ("Not installed", format!("{take} downloads Spotify's player and opens {folder}: unpack it there.")),
-        Player::NeedsKey => ("Needs your key", format!("{take} opens the key page. Copy your key there, come back and press {take} again.")),
-        Player::Starting => ("Starting", "One moment.".to_string()),
-        Player::NeedsPairing => ("Waiting to be picked", format!("In the Spotify app on your phone or PC, pick {device} in the device list.")),
-        Player::Ready => ("Connected", format!("Plays through the car radio as {device}.")),
-        Player::Down => ("Not answering", format!("It is started again every few seconds. {take} takes a new key, if you copied one.")),
+/// How many steps the row leads through.
+const STEPS: usize = 4;
+
+/// The one row for Spotify Premium: the next thing to do, whichever of the two sides it belongs to, and
+/// good only when both are there: a library without the player shows songs that cannot be played. `app`:
+/// whether the Spotify app is open, while its sound is what is heard. `take` is the name of the button
+/// that takes a row, `device` the car's name in the Spotify app.
+pub fn premium_row(player: &Player, login: &Login, app: Option<bool>, take: &str, device: &str) -> Row {
+    let step = |number: usize, what: &str| format!("Step {number} of {STEPS}: {what}");
+    let (state, about, good) = match (player, login) {
+        (Player::Missing, _) => {
+            let until = match app {
+                Some(true) => " Until then you hear what the Spotify app plays.",
+                Some(false) => " Or open the Spotify app: the station plays what it plays.",
+                None => "",
+            };
+            (step(1, "the player"), format!("{take} gets Spotify's own player, about 10 MB.{until}"), false)
+        }
+        (Player::NeedsKey, _) => (step(2, "your key"), format!("{take} opens Spotify's key page. Make a key, copy it, come back and press {take} again."), false),
+        (_, Login::NoClient) => (step(3, "your library"), format!("{take} opens the steps in your browser: have them filled in or do them yourself, then {take} again."), false),
+        (_, Login::HasClient) => (step(3, "your library"), format!("{take} opens your browser: press Continue to Spotify there, then Agree."), false),
+        (_, Login::Waiting) => (step(3, "waiting for you in the browser"), "Press Continue to Spotify there, then Agree, and come back.".to_string(), false),
+        (_, Login::Failed(why)) => (step(3, "the login did not work"), format!("{why}. {take} tries again."), false),
+        (Player::NeedsPairing, _) => (step(4, "pick the car once"), format!("In the Spotify app on your phone or PC, pick {device} in the device list."), false),
+        (Player::Starting, _) => ("Starting".to_string(), "One moment.".to_string(), false),
+        (Player::Down, _) => ("Not answering".to_string(), format!("It is started again every few seconds. {take} takes a new key, if you copied one."), false),
+        (Player::Ready, Login::Older(user)) => (format!("Connected as {user}: log in once more"), format!("Home's recently played needs your word for it. {take} opens your browser: press Continue to Spotify there, then Agree."), false),
+        (Player::Ready, Login::NoSaving(user)) => (format!("Connected as {user}"), format!("To save songs from the game's own stations too, log in once more: {take} opens your browser."), true),
+        (Player::Ready, Login::Connected(user)) => (format!("Connected as {user}"), format!("Ready: your music plays through the car radio as {device}."), true),
     };
-    Row { title: "Spotify player", state: state.to_string(), about, good: *player == Player::Ready }
+    Row { title: "Spotify Premium", state, about, good }
 }
 
-/// The player's row while the station takes its sound from the Spotify app on this PC, `open` or not:
-/// the own player is an extra then, and taking the row is still the next step towards it.
-pub fn app_row(player: &Player, open: bool, take: &str) -> Row {
-    let next = if *player == Player::NeedsKey { format!("{take} opens its key page") } else { format!("{take} downloads it") };
-    let (state, about) = if open {
-        ("Playing from the Spotify app", format!("Sound comes from the Spotify app on this PC. Optional: Spotify's own player needs no app and lets you pick here. {next}."))
-    } else {
-        ("Open Spotify on this PC", format!("The station plays what the Spotify app plays. Or set up Spotify's own player, which needs no app: {next}."))
-    };
-    Row { title: "Spotify player", state: state.to_string(), about, good: open }
-}
-
-pub fn library_row(login: &Login, take: &str) -> Row {
-    let (state, about) = match login {
-        Login::Connected(user) => (format!("Connected as {user}"), "Your playlists, podcasts and albums.".to_string()),
-        Login::Older(user) => (format!("Connected as {user}: log in once more"), format!("Home's recently played needs your word for it. {take} opens your browser: press Continue to Spotify there, then Agree.")),
-        Login::NoSaving(user) => (format!("Connected as {user}"), format!("To save songs from the game's own stations too, log in once more: {take} opens your browser.")),
-        Login::Waiting => ("Waiting for you in the browser".to_string(), "Press Continue to Spotify there, then Agree, and come back.".to_string()),
-        Login::Failed(why) => ("The login did not work".to_string(), format!("{why}. {take} tries again.")),
-        Login::HasClient => ("Ready to log in".to_string(), format!("{take} opens your browser: press Continue to Spotify there, then Agree.")),
-        Login::NoClient => ("Not connected".to_string(), format!("Spotify wants you to have an app of your own. {take} opens the steps in your browser: do them yourself or have them filled in, then {take} again.")),
-    };
-    Row { title: "Spotify library", state, about, good: matches!(login, Login::Connected(_) | Login::NoSaving(_)) }
+/// What taking the row does: the first step that is not done yet.
+pub fn premium_step(player: &Player, login: &Login, copied: Option<&str>) -> Step {
+    let linked = matches!(login, Login::Connected(_) | Login::Older(_) | Login::NoSaving(_));
+    match (player, player_step(player, copied)) {
+        (Player::Missing | Player::NeedsKey, step) => step,
+        // A key the player was given and does not run with is given anew at any time.
+        (Player::Down, step @ Step::TakeKey(_)) => step,
+        (Player::Ready, _) => library_step(login, copied),
+        (_, waits) => if linked { waits } else { library_step(login, copied) },
+    }
 }
 
 /// What taking the player's row does, with `copied` on the clipboard.
@@ -138,7 +148,7 @@ pub fn library_step(login: &Login, copied: Option<&str>) -> Step {
     }
     match (login, copied_id) {
         (Login::Waiting, _) => Step::Nothing("Go on in your browser: Continue to Spotify, then Agree"),
-        (Login::Connected(_), None) => Step::Nothing("The library is connected"),
+        (Login::Connected(_), None) => Step::Nothing("Spotify Premium is connected"),
         (Login::Older(_) | Login::NoSaving(_), None) => Step::LogIn,
         (_, Some(id)) => Step::TakeClient(id),
         (Login::NoClient, None) => Step::OpenAppPage,
@@ -209,36 +219,44 @@ mod tests {
     }
 
     #[test]
-    fn the_rows_say_where_things_stand_with_the_button_by_its_name() {
-        let row = player_row(&Player::NeedsKey, "X", "GTA VI car radio", r"D:\Radio\soloist\bin");
-        assert_eq!((row.title, row.state.as_str(), row.good), ("Spotify player", "Needs your key", false));
-        assert_eq!(row.about, "X opens the key page. Copy your key there, come back and press X again.");
-        assert!(player_row(&Player::Missing, "P", "car", r"D:\Radio\soloist\bin").about.starts_with(r"P downloads Spotify's player and opens D:\Radio\soloist\bin"));
-        assert!(player_row(&Player::Ready, "X", "car", "").good);
-        let row = library_row(&Login::NoClient, "X");
-        assert!(row.about.contains("X opens the steps in your browser") && !row.good);
-        assert_eq!(library_row(&Login::Connected("ada".into()), "X").state, "Connected as ada");
-        let older = library_row(&Login::Older("ada".into()), "X");
-        assert!(!older.good && older.state.starts_with("Connected as ada") && older.about.contains("X opens your browser"));
-        assert_eq!(library_step(&Login::Older("ada".into()), None), Step::LogIn);
-        // A login that only cannot save songs is as good as it ever was; whoever wants that takes the row.
-        let row = library_row(&Login::NoSaving("ada".into()), "X");
-        assert!(row.good && row.state == "Connected as ada" && row.about.contains("log in once more: X opens your browser"));
-        assert_eq!(library_step(&Login::NoSaving("ada".into()), None), Step::LogIn);
-        assert_eq!(library_row(&Login::Failed("Spotify refused the login".into()), "X").about, "Spotify refused the login. X tries again.");
+    fn the_one_row_leads_through_the_four_steps_and_is_good_only_at_the_end() {
+        let row = |player: Player, login: Login| premium_row(&player, &login, None, "X", "GTA VI car radio");
+        let ada = || Login::Connected("ada".into());
+        // A library that is connected already changes nothing about the player still missing.
+        for login in [Login::NoClient, ada()] {
+            assert_eq!(row(Player::Missing, login.clone()).state, "Step 1 of 4: the player");
+            let key = row(Player::NeedsKey, login);
+            assert!(key.state == "Step 2 of 4: your key" && !key.good && key.about.contains("press X again"));
+        }
+        for player in [Player::Starting, Player::NeedsPairing, Player::Ready, Player::Down] {
+            assert_eq!(row(player, Login::NoClient).state, "Step 3 of 4: your library");
+        }
+        assert_eq!(row(Player::Ready, Login::Failed("Spotify refused the login".into())).about, "Spotify refused the login. X tries again.");
+        let pick = row(Player::NeedsPairing, ada());
+        assert!(pick.state.starts_with("Step 4 of 4") && pick.about.contains("GTA VI car radio") && !pick.good);
+        let done = row(Player::Ready, ada());
+        assert!(done.good && done.state == "Connected as ada");
+        assert!(row(Player::Ready, Login::NoSaving("ada".into())).good && !row(Player::Ready, Login::Older("ada".into())).good);
+        // With the Spotify app as the sound until then, the row says that this is what is heard.
+        assert!(premium_row(&Player::Missing, &Login::NoClient, Some(true), "X", "car").about.ends_with("what the Spotify app plays."));
     }
 
     #[test]
-    fn with_the_spotify_app_as_the_sound_the_players_row_says_so_and_the_own_player_is_an_extra() {
-        let row = app_row(&Player::Missing, true, "X");
-        assert_eq!((row.title, row.state.as_str(), row.good), ("Spotify player", "Playing from the Spotify app", true));
-        assert_eq!(row.about, "Sound comes from the Spotify app on this PC. Optional: Spotify's own player needs no app and lets you pick here. X downloads it.");
-        assert!(app_row(&Player::NeedsKey, true, "P").about.ends_with("P opens its key page."));
-        let closed = app_row(&Player::Missing, false, "X");
-        assert_eq!((closed.state.as_str(), closed.good), ("Open Spotify on this PC", false));
-        assert!(closed.about.starts_with("The station plays what the Spotify app plays."));
-        // The row is taken as ever: the next step towards the own player.
-        assert_eq!(player_step(&Player::Missing, None), Step::DownloadPlayer);
+    fn taking_the_one_row_does_the_first_step_that_is_left() {
+        let ada = Login::Connected("ada".into());
+        assert_eq!(premium_step(&Player::Missing, &ada, None), Step::DownloadPlayer);
+        assert_eq!(premium_step(&Player::NeedsKey, &ada, Some(KEY)), Step::TakeKey(KEY.into()));
+        assert_eq!(premium_step(&Player::NeedsKey, &Login::NoClient, Some(ID)), Step::OpenKeyPage);
+        // The library does not wait for the player to be up or picked.
+        for player in [Player::Starting, Player::NeedsPairing, Player::Ready, Player::Down] {
+            assert_eq!(premium_step(&player, &Login::NoClient, None), Step::OpenAppPage);
+            assert_eq!(premium_step(&player, &Login::NoClient, Some(ID)), Step::TakeClient(ID.into()));
+        }
+        assert_eq!(premium_step(&Player::Down, &ada, Some(KEY)), Step::TakeKey(KEY.into()));
+        for player in [Player::Starting, Player::NeedsPairing, Player::Down, Player::Ready] {
+            assert!(matches!(premium_step(&player, &ada, None), Step::Nothing(_)));
+        }
+        assert_eq!(premium_step(&Player::Ready, &Login::Older("ada".into()), None), Step::LogIn);
     }
 
     #[test]

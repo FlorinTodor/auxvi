@@ -18,6 +18,7 @@ use crate::keys::{self, Keyboard};
 use crate::paint::clock;
 use crate::covers::Covers;
 use crate::glass::Did;
+use crate::free::{self, Free};
 use crate::phone::Phone;
 use crate::larp::sprite::Picture;
 use crate::library::{Library, Source};
@@ -30,6 +31,7 @@ use crate::soloist::{App, Link, Now};
 use crate::{browse, folder, larp, listen, subtitles, vicehook, ytmusic};
 use crate::grid;
 use crate::stay::{self, Act, Stay};
+use crate::update::Updates;
 
 const UPDATE_EVERY: Duration = Duration::from_millis(100);
 /// The radio menu is surely on screen this long after its button went down.
@@ -44,6 +46,7 @@ const TUNE_FILE: &str = "tune.txt";
 /// Letters of the song's name on the radio menu's own line: more would wrap into the panel.
 const TITLE_LETTERS: usize = 40;
 /// The rows of the settings that are the account's: the player's and the library's.
+/// The most rows the account has on the Settings page: see `Car::account_rows`.
 const ACCOUNT_ROWS: usize = 2;
 /// The demo's name for the car's own player among its made-up devices.
 const DEMO_DEVICE: &str = "GTA VI car radio";
@@ -118,11 +121,18 @@ pub struct Car {
     checker: Checker,
     /// The station's line on the radio menu as it was last logged, and whether it could be written.
     menu_line: (String, bool),
-    /// With the YouTube Music window as the source: the library it does not have, and the player's side it
-    /// keeps to itself; whether its side runs yet (it is started when it is first chosen).
-    no_library: Arc<Library>,
-    window_view: Arc<crate::remote::View>,
+    /// With YouTube Music as the source: its library; whether its side runs yet (it is started when it is
+    /// first chosen).
+    tube_library: Arc<Library>,
     window_runs: bool,
+    /// YouTube's lists are looked after.
+    tube_lists_run: bool,
+    /// The same for Spotify without Premium.
+    free: Arc<Free>,
+    free_library: Arc<Library>,
+    free_runs: bool,
+    /// A newer release of the plugin.
+    updates: Arc<Updates>,
 }
 
 impl Car {
@@ -151,7 +161,13 @@ impl Car {
             crate::plugin::work(move || remote.run(&crate::plugin::SHUTDOWN));
         }
         let catch = Catch::new(library.clone(), vicehook::log);
-        let mut car = Car { hash, sound, library, covers, browser, screen, pictures: [None; 2], shown: false, subtitles: prefs.episodes() || prefs.songs(), can_say, tuned: false, updated_at: None, named: None, menu_since: None, seen: None, said_until: None, cues: Default::default(), lyrics: crate::lyrics::Lyrics::new(folder::data().join("lyrics"), vicehook::log), awaited: false, line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file, phone: None, remote, stay: Stay::default(), catch, ways: None, telling: false, putting_on: None, checker: Checker::default(), menu_line: Default::default(), no_library: Arc::new(Library::none()), window_view: ytmusic::view(), window_runs: false };
+        let tube_library = Arc::new(sound.tube_itself().map_or_else(Library::none, |tube| Library::of_tube(tube.clone(), vicehook::log)));
+        let free = Arc::new(Free::new(folder::data(), vicehook::log));
+        let free_library = Arc::new(Library::of_free(free.clone(), vicehook::log));
+        if let Some(tube) = sound.tube_itself() {
+            tube.and_free(free.clone());
+        }
+        let mut car = Car { updates: Arc::default(), free, free_library, free_runs: false, hash, sound, library, covers, browser, screen, pictures: [None; 2], shown: false, subtitles: prefs.episodes() || prefs.songs(), can_say, tuned: false, updated_at: None, named: None, menu_since: None, seen: None, said_until: None, cues: Default::default(), lyrics: crate::lyrics::Lyrics::new(folder::data().join("lyrics"), vicehook::log), awaited: false, line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file, phone: None, remote, stay: Stay::default(), catch, ways: None, telling: false, putting_on: None, checker: Checker::default(), menu_line: Default::default(), tube_library, window_runs: false, tube_lists_run: false };
         car.take_source();
         car
     }
@@ -161,63 +177,118 @@ impl Car {
     fn take_source(&mut self) {
         let window = self.prefs.window() && self.demo.is_none();
         self.sound.take_window(window);
-        self.browser.only(if self.sound.is_window() { &browse::NO_LIBRARY } else { &browse::ORDER });
-        if !self.sound.is_window() || std::mem::replace(&mut self.window_runs, true) {
+        let free = self.prefs.free() && self.demo.is_none() && self.sound.tube_itself().is_some();
+        let before = (ytmusic::chosen(), self.sound.is_free());
+        self.sound.take_free(free);
+        crate::limit::choose(self.prefs.player);
+        ytmusic::CHOSEN.store(self.sound.is_window(), Ordering::Relaxed);
+        free::choose(free);
+        if before != (self.sound.is_window(), free)
+            && let Some(tube) = self.sound.tube_itself()
+        {
+            tube.leave();
+        }
+        let rows = self.account_rows() + prefs::ROWS;
+        if std::mem::replace(&mut self.browser.settings, rows) != rows {
+            self.browser.setting = 0;
+        }
+        self.browser.only(if free { &browse::FREE } else { &browse::ORDER });
+        if free && !std::mem::replace(&mut self.free_runs, true) {
+            let library = self.free_library.clone();
+            crate::plugin::work(move || library.run(&crate::plugin::SHUTDOWN));
+            self.free_library.get(&Source::Playlists);
+        }
+        let unseen = self.sound.tube().is_some();
+        if unseen && !std::mem::replace(&mut self.window_runs, true) {
+            self.run_window();
+        }
+        if !self.sound.is_window() || std::mem::replace(&mut self.tube_lists_run, true) {
             return;
         }
+        let library = self.tube_library.clone();
+        crate::plugin::work(move || library.run(&crate::plugin::SHUTDOWN));
+        for source in [Source::Playlists, Source::Shows, Source::Albums, Source::Recent] {
+            self.tube_library.get(&source);
+        }
+    }
+
+    /// Starts what looks after the unseen browser and its sound.
+    fn run_window(&self) {
         if let Some(side) = self.sound.window_itself() {
             let (running, capturing) = (side.clone(), side.clone());
             crate::plugin::work(move || running.run(&crate::plugin::SHUTDOWN));
             crate::plugin::work(move || capturing.capture(&crate::plugin::SHUTDOWN));
         }
+        if let Some(tube) = self.sound.tube().cloned() {
+            crate::plugin::work(move || tube.run(&crate::plugin::SHUTDOWN));
+        }
     }
 
     /// The library that is browsed: the listener's own on Spotify, or none.
     fn lists(&self) -> Arc<Library> {
-        if self.sound.is_window() { self.no_library.clone() } else { self.library.clone() }
+        if self.sound.is_window() {
+            self.tube_library.clone()
+        } else if self.sound.is_free() {
+            self.free_library.clone()
+        } else {
+            self.library.clone()
+        }
     }
 
     /// The player's side, for the panel and the phone.
     fn side(&self) -> Arc<crate::remote::View> {
-        if self.sound.is_window() { self.window_view.clone() } else { self.remote.view() }
+        self.sound.tube().map_or_else(|| self.remote.view(), |tube| tube.view())
+    }
+
+    /// How many rows the account has at the head of the Settings page: one leads through Spotify Premium.
+    fn account_rows(&self) -> usize {
+        if self.sound.is_window() || self.sound.is_free() { ACCOUNT_ROWS } else { 1 }
     }
 
     /// A browser of the library, on the kind numbered `tab`.
     fn browser_on(&self, tab: usize) -> Browser {
-        let mut browser = Browser::on(tab, ACCOUNT_ROWS + prefs::ROWS);
+        let mut browser = Browser::on(tab, self.account_rows() + prefs::ROWS);
         browser.only(self.browser.kinds);
         browser
     }
 
-    /// With the YouTube Music window as the source: what is only in that window, and opening it. None:
-    /// it is done as for any source.
-    fn ask_window(&self, asked: &Asked) -> Option<String> {
-        if !self.sound.is_window() {
-            return None;
-        }
+    /// With the unseen browser as the source: shuffle, repeat and the devices are its own. None: it is done as for
+    /// any source.
+    fn ask_tube(&self, asked: &Asked) -> Option<String> {
+        let tube = self.sound.tube()?;
         match asked {
-            Asked::Chip(_) | Asked::Shuffle | Asked::Device(_) => Some(ytmusic::IN_ITS_WINDOW.to_string()),
-            Asked::Play { .. } => Some(ytmusic::NO_LIBRARY.to_string()),
-            Asked::Pause if self.sound.now().uri.is_empty() => Some(self.show_window()),
-            Asked::Pause | Asked::Setting(_) | Asked::Nothing => None,
+            Asked::Chip(crate::modes::SHUFFLE) | Asked::Shuffle => Some(tube.flip_shuffle()),
+            Asked::Chip(_) => Some(tube.step_repeat()),
+            Asked::Device(_) => Some("It plays in this car".to_string()),
+            Asked::Pause if tube.now().uri.is_empty() => Some("Pick something to play".to_string()),
+            Asked::Add if self.sound.is_free() => Some(self.free.add(crate::clipboard::text().as_deref())),
+            Asked::Add => Some(tube.add_link(crate::clipboard::text().as_deref())),
+            Asked::Play { .. } | Asked::Pause | Asked::Setting(_) | Asked::Choose(_) | Asked::Nothing => None,
         }
     }
 
-    /// Opens the YouTube Music window, or brings it to the front: only for a press in the panel, never for
-    /// a key pressed while driving. Gives what to tell the listener.
-    fn show_window(&self) -> String {
-        let open = self.sound.from() == App::WindowOpen;
-        let Some(crate::desktop::Program::Window(profile)) = self.sound.window_itself().map(|side| side.program().clone()).filter(|_| self.shown) else {
-            return (if open { ytmusic::PICK } else { ytmusic::OPEN_IT }).to_string();
-        };
-        crate::plugin::work(move || {
-            let how = ytmusic::show(&profile);
-            vicehook::log(&match how {
-                Ok(how) => format!("{}: its window is {how}", ytmusic::STATION),
-                Err(why) => format!("{}: its window could not be opened: {why}", ytmusic::STATION),
-            });
-        });
-        if ytmusic::browser().is_none() { ytmusic::NO_BROWSER } else if open { ytmusic::PICK } else { ytmusic::OPENING }.to_string()
+    /// The listener chose where the music comes from. What is to be connected for it is begun.
+    fn choose(&mut self, source: usize) -> String {
+        (self.prefs.source, self.prefs.chosen) = (source, true);
+        self.take_source();
+        if !self.prefs.save(&self.prefs_file) {
+            vicehook::log("Spotify: settings: could not be written");
+        }
+        vicehook::log(&format!("Spotify: the music comes from {}", prefs::SOURCES[source]));
+        self.browser = self.browser_on(browse::HOME);
+        self.browser.look();
+        match (source, self.sound.tube()) {
+            (prefs::TUBE_PREMIUM, Some(tube)) if !tube.signed_in() => {
+                self.tube_library.forget();
+                tube.sign_in()
+            }
+            (prefs::FREE, Some(tube)) if !tube.in_spotify() => tube.sign_in_spotify(),
+            (prefs::PREMIUM, _) if !self.library.connected() || self.connect.wants_the_listener() => {
+                self.browser.tab = SETTINGS;
+                "Connect Spotify with the first row here".to_string()
+            }
+            _ => format!("Music from: {}", prefs::SOURCES[source]),
+        }
     }
 
     /// The name of the station as it stands on the radio.
@@ -258,23 +329,26 @@ impl Car {
             if shown {
                 // The first time, with something missing only the listener can bring: the settings, where
                 // the account is connected. Later they are where they were.
-                if !std::mem::replace(&mut self.landed, true) && self.connect.wants_the_listener() {
+                if !self.prefs.chosen && self.demo.is_none() && !self.library.connected() {
+                    (self.browser.choosing, self.browser.first_choice) = (Some(self.browser.choosing.unwrap_or(0)), true);
+                } else if !std::mem::replace(&mut self.landed, true) && !self.sound.is_free() && !self.sound.is_window() && self.connect.wants_the_listener() {
                     self.browser = self.browser_on(SETTINGS);
                     self.browser.look();
                     vicehook::log("Spotify: settings: something is not connected yet: the menu opens on the settings");
                 }
             }
         }
+        self.updates.frame(self.prefs.updates && self.demo.is_none(), vicehook::log);
         // What the player's side is asked while the panel is up; nothing is asked of Spotify on this thread.
         let own = if self.demo.is_some() { Some(crate::modes::Modes { shuffle: now.shuffle, repeat: Default::default(), can_shuffle: true, can_repeat: true }) } else { self.sound.own().modes() };
         // With the app on the phone open its page of what plays shows the same things.
-        let asks_spotify = (shown || on_phone) && !self.sound.is_window();
+        let asks_spotify = (shown || on_phone) && !self.sound.is_window() && !self.sound.is_free();
         self.remote.frame(self.way(), asks_spotify, self.browser.device.is_some() || self.phone.as_ref().is_some_and(Phone::on_devices), &now.uri, if self.demo.is_some() { DEMO_DEVICE } else { &config.spotify_device }, own);
         self.browser.devices = self.side().devices.len();
-        let hears = self.demo.is_none() && self.tuned && now.heard && !self.sound.is_window();
+        let hears = self.demo.is_none() && self.tuned && now.heard && !self.sound.is_window() && !self.sound.is_free();
         self.remote.listen(hears);
         let said = self.act(acts, keyboard, config);
-        let news = self.connect.frame().or_else(|| self.remote.take_news()).or_else(|| if hears { self.sound.own().take_added().map(|added| added.told()) } else { None }).or_else(|| self.take_news(&now, config));
+        let news = self.connect.frame().or_else(|| self.sound.tube().and_then(|tube| tube.take_news())).or_else(|| self.free.take_news()).or_else(|| self.remote.take_news()).or_else(|| if hears { self.sound.own().take_added().map(|added| added.told()) } else { None }).or_else(|| self.take_news(&now, config)).or_else(|| if shown { self.updates.take_news() } else { None });
         if let Some(text) = said.or(news) {
             // With the panel up it is said at the panel's foot: the game's subtitle line lies across it.
             if shown && self.screen.is_some() {
@@ -336,19 +410,33 @@ impl Car {
 
     /// X was kept down: the song or episode the listener is on is to play after what plays.
     fn queue_it(&mut self) -> Option<String> {
-        if self.sound.is_window() {
-            return Some(ytmusic::IN_ITS_WINDOW.to_string());
-        }
         let browser = &self.browser;
         match crate::queue::song_on(browser, &self.lists()) {
             Some(song) => {
                 vicehook::log(&format!("Spotify: queue: asked to add {}", song.title));
-                self.remote.add(&song)
+                match self.sound.tube() {
+                    Some(tube) => Some(tube.add(&song)),
+                    None => self.remote.add(&song),
+                }
             }
+            // Kept down on a playlist that was added: it is taken away again.
+            None if self.sound.is_free() && browser.detail.is_none() && !browser.on_now && !browser.tabs && browser.tab != SETTINGS => {
+                let cards = browser.cards(&self.free_library);
+                Some(cards.get(browser.at()).and_then(|card| self.free.remove(&card.uri)).unwrap_or_else(|| "Only playlists you added can be removed".to_string()))
+            }
+            None if let Some(said) = self.remove_link() => Some(said),
             // On a cover, which holds several.
             None if browser.detail.is_none() && !browser.on_now && browser.chip.is_none() && browser.device.is_none() && browser.tab != SETTINGS => Some("Open it and hold on a song to queue that one".to_string()),
             None => None,
         }
+    }
+
+    /// The same on YouTube Music: None when the listener is on none that was added by its link.
+    fn remove_link(&self) -> Option<String> {
+        let (tube, browser) = (self.sound.tube().filter(|_| self.sound.is_window())?, &self.browser);
+        let on_a_cover = browser.detail.is_none() && !browser.on_now && !browser.tabs && browser.chip.is_none() && browser.device.is_none();
+        let cards = if on_a_cover { browser.cards(&self.tube_library) } else { Vec::new() };
+        tube.remove_link(&cards.get(browser.at())?.uri)
     }
 
     /// Notes whether the car is tuned in to the station and keeps its two lines on the radio menu.
@@ -385,7 +473,7 @@ impl Car {
             SPOTIFY_TUNED.store(tuned, Ordering::SeqCst);
             vicehook::log(if tuned { "Spotify: tuned in" } else { "Spotify: tuned out" });
         }
-        let link = if self.demo.is_some() { Link::Ready } else { self.sound.link() };
+        let link = if self.demo.is_some() || self.sound.is_window() || self.sound.is_free() { Link::Ready } else { self.sound.link() };
         // The menu reads its lines when it opens: they are written again then, and once more when it surely stands
         // open, for it reads them anew only when the song's number changes under it.
         self.menu_since = if wheel_held { self.menu_since.or_else(|| Some(Instant::now())) } else { None };
@@ -411,6 +499,7 @@ impl Car {
     /// Has the game draw the panel under the radio menu.
     fn show(&mut self, keyboard: &Keyboard, config: &Config, now: &Now) {
         let (library, side) = (self.lists(), self.side());
+        let account = self.account_rows();
         let Some(screen) = &mut self.screen else {
             return;
         };
@@ -427,11 +516,20 @@ impl Car {
         screen.stay = self.stay.foot(pad, self.prefs.stay());
         let now = &Now { shuffle: screen.player.modes.map_or(now.shuffle, |modes| modes.shuffle), ..now.clone() };
         // The settings' rows are put together only while they are in view.
-        let lines = match self.browser.tab {
-            SETTINGS if now.app.is_window() => screen::lines(&ytmusic::rows(now.app == App::WindowOpen, &hints.take), &self.prefs),
+        let mut lines = match self.browser.tab {
+            SETTINGS if self.sound.is_window() => screen::lines(&ytmusic::rows(self.sound.tube().is_some_and(|tube| tube.signed_in()), &hints.take), &self.prefs),
+            SETTINGS if self.sound.is_free() => screen::lines(&free::rows(self.free.count(), self.sound.tube_itself().is_some_and(|tube| tube.in_spotify()), &hints.take), &self.prefs),
             SETTINGS => screen::lines(&self.connect.rows(&hints.take), &self.prefs),
             _ => Vec::new(),
         };
+        if let (Some(line), Some(ready)) = (lines.get_mut(account + prefs::UPDATES_ROW), self.updates.ready()) {
+            line.about = ready;
+        }
+        if let Some(line) = lines.get_mut(account + prefs::PLAYER_ROW)
+            && let Some((core, memory)) = self.sound.tube().and_then(|_| crate::limit::takes())
+        {
+            line.about = format!("Now: {:.1}% of one core, {memory} MB. {}", f64::from(core) / 10.0, line.about.trim_start_matches("For YouTube and Spotify Free. "));
+        }
         if self.browser.tab == SETTINGS {
             let station = Station { sound: &self.sound, connect: &self.connect, library: &self.library, elsewhere: screen.player.elsewhere.clone(), tuned: self.tuned, demo: self.demo.is_some() };
             screen.checks = self.checker.lines(&station, &hints.take, &config.spotify_device, self.browser.check == At::Page, Instant::now());
@@ -489,7 +587,26 @@ impl Car {
         let (library, side) = (self.lists(), self.side());
         let phone = self.phone.get_or_insert_with(|| Phone::new(self.covers.clone()));
         phone.set_player(side);
+        phone.first = !self.prefs.chosen && self.demo.is_none() && !self.library.connected();
         let asked = phone.frame(keyboard, config, &library, now, Look::of(&self.prefs), self.tuned);
+        // The tile that was opened says which service is wanted.
+        if let Some(tube) = phone.take_wanted().map(|which| which == 1)
+            && tube != self.prefs.window()
+            && !phone.first
+            && self.demo.is_none()
+        {
+            let signed_in = self.sound.tube_itself().is_some_and(|tube| tube.signed_in());
+            self.prefs.source = match (tube, signed_in, self.library.connected()) {
+                (true, true, _) => prefs::TUBE_PREMIUM,
+                (true, false, _) => prefs::WINDOW,
+                (false, _, true) => prefs::PREMIUM,
+                (false, _, false) => prefs::FREE,
+            };
+            self.take_source();
+            if !self.prefs.save(&self.prefs_file) {
+                vicehook::log("Spotify: settings: could not be written");
+            }
+        }
         for did in asked {
             let said = match did {
                 Did::Asked(asked) => self.ask(asked, config),
@@ -499,7 +616,7 @@ impl Car {
                     }
                     Some((if forward { "Next" } else { "Previous" }).to_string())
                 }
-                Did::Queue(_) if self.sound.is_window() => Some(ytmusic::IN_ITS_WINDOW.to_string()),
+                Did::Queue(song) if self.sound.tube().is_some() => self.sound.tube().map(|tube| tube.add(&song)),
                 Did::Queue(song) => {
                     vicehook::log(&format!("Spotify: queue: asked to add {}", song.title));
                     self.remote.add(&song)
@@ -517,18 +634,11 @@ impl Car {
     /// One press in the library: gives what to tell the listener.
     fn press(&mut self, key: Key, config: &Config) -> Option<String> {
         let library = self.lists();
-        // With no library under it, taking Home is taking what plays.
-        if self.sound.is_window() && key == Key::Take && grid::stop(&self.browser, &library) == grid::Stop::Tab(browse::HOME) {
-            return self.ask(Asked::Pause, config);
-        }
         let opening = self.browser.device.is_none();
         let asked = grid::press(&mut self.browser, key, &library);
-        if self.sound.is_window() && self.browser.device.take().is_some() {
-            return Some(ytmusic::IN_ITS_WINDOW.to_string());
-        }
         if opening && self.browser.device.is_some() {
             // The devices open on the one that plays.
-            self.browser.device = Some(self.remote.view().devices.iter().position(|device| device.active).unwrap_or(0));
+            self.browser.device = Some(self.side().devices.iter().position(|device| device.active).unwrap_or(0));
         }
         self.ask(asked, config)
     }
@@ -576,13 +686,15 @@ impl Car {
         if let Asked::Chip(_) | Asked::Device(_) = asked {
             vicehook::log(&format!("Spotify: panel: {asked:?}"));
         }
-        if let Some(said) = self.ask_window(&asked) {
+        if let Some(said) = self.ask_tube(&asked) {
             return Some(said);
         }
         // Shuffle is one thing, on its chip and on an opened playlist's button.
         let asked = if asked == Asked::Chip(crate::modes::SHUFFLE) { Asked::Shuffle } else { asked };
         match asked {
             Asked::Setting(row) => return self.set(row),
+            Asked::Choose(source) => return Some(self.choose(source)),
+            Asked::Add => return Some(self.free.add(crate::clipboard::text().as_deref())),
             Asked::Chip(_) => return self.remote.step_repeat(),
             Asked::Device(at) => return self.remote.move_to(at),
             // Asked of Spotify on the other thread: what it says then comes as news.
@@ -615,7 +727,7 @@ impl Car {
                     let said = format!("{}  -  {}", if next.paused { "Paused" } else { "Playing" }, place(&next));
                     (next, said)
                 }
-                Asked::Nothing | Asked::Setting(_) | Asked::Chip(_) | Asked::Device(_) => return None,
+                Asked::Nothing | Asked::Setting(_) | Asked::Chip(_) | Asked::Device(_) | Asked::Add | Asked::Choose(_) => return None,
             };
             if filmed {
                 // tools/film_follow.py starts this in the Spotify app, which is what is heard.
@@ -648,12 +760,24 @@ impl Car {
             }
         }
         match asked {
-            // The Spotify app plays what is picked in it: Windows' media controls start nothing by name.
-            Asked::Play { .. } if self.sound.from() != App::NotUsed => Some("Pick it in the Spotify app, or set up the Spotify player in Settings".to_string()),
+            Asked::Play { .. } if self.sound.from() != App::NotUsed => Some(crate::setup::PLAYER_LEFT.to_string()),
             Asked::Play { uri, context, title } => {
                 vicehook::log(&format!("Spotify: picked {title} ({uri}){}", context.as_ref().map(|context| format!(" in {context}")).unwrap_or_default()));
-                if context.is_some_and(|context| self.library.play_in(&context, &uri, &config.spotify_device)) {
+                if let Some(tube) = self.sound.tube() {
+                    let library = self.lists();
+                    let whole = context.clone().unwrap_or_else(|| uri.clone());
+                    let head = self.browser.detail.as_ref().map(|detail| detail.head.clone()).filter(|head| head.uri == whole).or_else(|| library.named(&whole)).filter(|_| context.is_some() || !uri.contains(":track:"));
+                    let known = if head.is_some() || context.is_some() {
+                        let source = if browse::kind_of(&whole) == browse::Kind::Show { Source::Episodes(whole.clone()) } else { Source::Tracks(whole.clone()) };
+                        let listing = library.get(&source);
+                        if listing.done { listing.rows.clone() } else { Vec::new() }
+                    } else {
+                        Vec::new()
+                    };
+                    tube.play(&uri, context.as_deref(), &title, known, head);
+                } else if context.is_some_and(|context| self.library.play_in(&context, &uri, &config.spotify_device)) {
                     self.sound.started();
+                    self.sound.own().picked(&uri);
                 } else {
                     self.sound.play(&uri);
                 }
@@ -673,19 +797,36 @@ impl Car {
                 let paused = self.sound.toggle_pause() && !plays;
                 Some(format!("{}  -  {}", if paused { "Paused" } else { "Playing" }, place(&self.sound.now())))
             }
-            Asked::Nothing | Asked::Setting(_) | Asked::Chip(_) | Asked::Device(_) => None,
+            Asked::Nothing | Asked::Setting(_) | Asked::Chip(_) | Asked::Device(_) | Asked::Add | Asked::Choose(_) => None,
         }
     }
 
     /// The row of the settings numbered `row` was taken: a step of the account, or a setting's next value.
     fn set(&mut self, row: usize) -> Option<String> {
+        if row == self.account_rows() + prefs::SOURCE_ROW {
+            (self.browser.choosing, self.browser.first_choice) = (Some(self.prefs.source), false);
+            return None;
+        }
+        if row < ACCOUNT_ROWS && self.sound.is_free() {
+            if row == 0 {
+                return Some(self.free.add(crate::clipboard::text().as_deref()));
+            }
+            return self.sound.tube_itself().map(|tube| tube.sign_in_spotify());
+        }
         if row < ACCOUNT_ROWS && self.sound.is_window() {
-            return Some(if row == 0 { self.show_window() } else { ytmusic::NO_LIBRARY.to_string() });
+            return Some(match self.sound.tube() {
+                Some(tube) if row == 0 => {
+                    self.tube_library.forget();
+                    tube.sign_in()
+                }
+                _ => "It starts by itself with a song".to_string(),
+            });
         }
-        if row < ACCOUNT_ROWS {
-            return Some(self.connect.take(row));
+        if row < self.account_rows() {
+            return Some(self.connect.take());
         }
-        let said = self.prefs.step(row - ACCOUNT_ROWS)?;
+        let said = self.prefs.step(row - self.account_rows())?;
+        crate::limit::choose(self.prefs.player);
         self.take_source();
         if !self.prefs.save(&self.prefs_file) {
             vicehook::log(&format!("Spotify: settings: could not be written to {}", self.prefs_file.display()));
@@ -944,7 +1085,7 @@ fn first_line(now: &Now, link: &Link, device: &str) -> String {
         (App::NotUsed, Link::Ready) => title(),
         (App::NotUsed, Link::Starting) => "Starting Spotify".to_string(),
         (App::NotUsed, Link::NeedsPairing) => format!("Pick {device} once in the Spotify app's device list"),
-        (App::NotUsed, Link::Missing(_)) => "Set up the Spotify player in Settings".to_string(),
+        (App::NotUsed, Link::Missing(_)) => "Finish Spotify Premium in Settings".to_string(),
         (App::NotUsed, Link::NeedsKey) => "Give Spotify its key in Settings".to_string(),
         (App::NotUsed, Link::Down(_)) => "Spotify is not answering".to_string(),
     }
@@ -970,7 +1111,7 @@ mod tests {
         let line = |now: &Now, link: Link| first_line(now, &link, "the car");
         assert_eq!(line(&song, Link::Ready), "A song with a name that goes on and on a");
         assert_eq!(line(&Now::default(), Link::Ready), "Pick something to play");
-        assert_eq!(line(&Now::default(), Link::Missing("gone".into())), "Set up the Spotify player in Settings");
+        assert_eq!(line(&Now::default(), Link::Missing("gone".into())), "Finish Spotify Premium in Settings");
         assert_eq!(line(&Now::default(), Link::NeedsPairing), "Pick the car once in the Spotify app's device list");
         // With the Spotify app as the sound, the own player missing is nothing to say.
         let from_app = |app: App, now: &Now| Now { app, ..now.clone() };

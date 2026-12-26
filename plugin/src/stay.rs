@@ -50,7 +50,7 @@ const REPEAT_AFTER: Duration = Duration::from_millis(400);
 const REPEAT_EVERY: Duration = Duration::from_millis(110);
 /// A kept down this long on a song adds it to the queue.
 const LONG: Duration = Duration::from_millis(600);
-/// No frame of the game for this long: it stood still (its pause menu was open).
+/// No frame of the game for this long: it stood still. Its pause menu was open, or a shader was compiled in play.
 const STOOD_STILL: Duration = Duration::from_millis(500);
 /// How much of the panel is left at the end of its fading.
 const FADED: f32 = 0.2;
@@ -138,9 +138,32 @@ pub struct Pad {
     /// The moves are the right stick's, the left thumb holding the menu open: Left is a direction like the
     /// others, and A or B right after a push is a press of its own.
     holding: bool,
+    /// RT (true) or LT pulled while B was held, and when it next turns the volume. Until it is let go it is the
+    /// panel's: the car must not feel it.
+    trigger: Option<(bool, Instant)>,
 }
 
 impl Pad {
+    /// B held and RT pulled: louder; LT: quieter; and on while it is kept down. A trigger that was down before
+    /// B is the listener driving, and stays the game's.
+    fn triggers(&mut self, fresh: &[u32], down: impl Fn(u32) -> bool, now: Instant) -> Option<Did> {
+        let key = |up: bool| if up { keys::PAD_RT } else { keys::PAD_LT };
+        self.trigger = self.trigger.filter(|(up, _)| down(key(*up)));
+        let Some((true, used, _)) = &mut self.held else {
+            return None;
+        };
+        if let Some(up) = [true, false].into_iter().find(|up| fresh.contains(&key(*up))) {
+            *used = true;
+            self.trigger = Some((up, now + REPEAT_AFTER));
+            return Some(Did::Volume(up));
+        }
+        let (up, at) = self.trigger?;
+        (now >= at).then(|| {
+            self.trigger = Some((up, now + REPEAT_EVERY));
+            Did::Volume(up)
+        })
+    }
+
     pub fn update(&mut self, fresh: &[Button], down: impl Fn(Button) -> bool, now: Instant) -> Vec<Did> {
         let mut did = Vec::new();
         for pressed in fresh {
@@ -208,7 +231,7 @@ impl Pad {
     }
 }
 
-/// A direction with A held: the track before or after. With B held: the volume. The other two
+/// A direction with A held: the track before or after. With B held: the volume, as with the triggers. The other two
 /// directions do nothing with either.
 fn with(back: bool, way: Way) -> Option<Did> {
     match (back, way) {
@@ -350,17 +373,18 @@ impl Stay {
     pub fn told(&self) -> Told {
         const PANELS: u16 = hold::UP | hold::DOWN | hold::RIGHT | hold::A | hold::B;
         const HELD: u16 = PANELS | hold::X | hold::Y;
-        match self.phase {
-            Phase::Inside if self.holding => Told { hidden: HELD, menu: true, stick: Stick::Hidden },
+        let told = match self.phase {
+            Phase::Inside if self.holding => Told { hidden: HELD, menu: true, stick: Stick::Hidden, triggers: false },
             // Just come from the panel: what is still pressed was meant for it.
-            _ if self.letting_go && self.holding => Told { hidden: HELD, menu: false, stick: Stick::Hidden },
+            _ if self.letting_go && self.holding => Told { hidden: HELD, menu: false, stick: Stick::Hidden, triggers: false },
             // The menu fades with the panel, and Down may still go in.
-            Phase::Inside | Phase::Leaving(_) => Told { hidden: PANELS, menu: true, stick: Stick::Seen },
+            Phase::Inside | Phase::Leaving(_) => Told { hidden: PANELS, menu: true, stick: Stick::Seen, triggers: false },
             // A is the game's there (it switches the radio off), and Left the listener's own. Down goes in.
-            Phase::Peek => Told { hidden: hold::DOWN, menu: false, stick: Stick::NoDown },
-            _ if self.letting_go => Told { hidden: PANELS | hold::LEFT, menu: false, stick: Stick::Seen },
+            Phase::Peek => Told { hidden: hold::DOWN, menu: false, stick: Stick::NoDown, triggers: false },
+            _ if self.letting_go => Told { hidden: PANELS | hold::LEFT, menu: false, stick: Stick::Seen, triggers: false },
             _ => Told::default(),
-        }
+        };
+        Told { triggers: self.pad.trigger.is_some(), ..told }
     }
 
     /// The listener is in the panel and the menu's button is not held for it: a press of it is a step.
@@ -402,7 +426,9 @@ impl Stay {
             Phase::Away => None,
             _ if !facts.tuned => Some(Why::TunedAway),
             _ if facts.on_phone => Some(Why::Phone),
-            _ if stood_still => Some(Why::Paused),
+            // With the menu's button still held it was no pause menu but a stall (a runner compiles shaders in play),
+            // and the panel stays: gone, the next A would reach the game's radio menu, where it turns the radio off.
+            _ if stood_still && !((self.holding || !self.is_inside()) && (input.down)(keys::LEFT)) => Some(Why::Paused),
             Phase::Inside if !facts.in_car => Some(Why::OnFoot),
             _ => None,
         };
@@ -491,7 +517,8 @@ impl Stay {
                 Button::Move(way) => (input.down)(stick(way)) || rolled == Some(button),
                 button => is_down(button, input.down),
             };
-            let dids = self.pad.update(&fresh, down, now);
+            let mut dids = self.pad.update(&fresh, down, now);
+            dids.extend(self.pad.triggers(input.fresh, input.down, now));
             (fresh, dids)
         } else {
             let fresh: Vec<Button> = input.fresh.iter().filter(|key| !keys::STICK.contains(key)).filter_map(|key| button(*key, input.pad)).collect();

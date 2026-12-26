@@ -47,7 +47,7 @@ fn item(item: &Value) -> Option<Entry> {
 
 /// Spotify queues songs and episodes, nothing that holds several.
 pub fn takes(uri: &str) -> bool {
-    uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:")
+    uri.starts_with("yt:track:") || uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:")
 }
 
 /// The song or episode the listener is on, in what they have opened; None when they are anywhere else.

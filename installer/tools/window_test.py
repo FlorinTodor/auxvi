@@ -44,7 +44,7 @@ kernel32.TerminateProcess.argtypes = [HANDLE, wintypes.UINT]
 
 WIDTH = 760  # the window's inside at 100%
 DESKTOP = "auxvi-setup-test"
-ENGINES = ["vodka.exe", "larp.exe", "larp-znver5.exe", "clancy.exe", "tequila.exe", "victory-amd.exe"]
+ENGINES = ["vodka-continued.exe", "vodka.exe", "larp.exe", "larp-znver5.exe", "clancy.exe", "tequila.exe", "victory-amd.exe"]
 
 
 class Startup(ctypes.Structure):

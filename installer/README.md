@@ -52,6 +52,7 @@ The mod goes beside the **engine**, the program the game runs in, not beside the
 | Program | Engine | Where the loader and `plugins` go |
 | --- | --- | --- |
 | VODKA | `vodka.exe` | the `app` folder |
+| Vodka Continued | `vodka-continued.exe` | its own folder (over an old VODKA: the `app` folder) |
 | LarpCity | `larp.exe` | `Larp\bin` |
 | larp-more-better | `larp.exe`, `larp-znver5.exe` | its `bin` folder |
 | Clancy | `clancy.exe` | its `bin` folder |
@@ -78,7 +79,7 @@ It writes only inside the engine's folder:
 | --- | --- |
 | The plugin | `plugins\spotify_radio.asi` |
 | Licence, disclaimer, install notes | `plugins\spotify_radio\*.txt` |
-| The list of what was installed | `plugins\spotify_radio\installed.json` |
+| The list of what was installed | `plugins\spotify_radio\installed.json` (the plugin keeps its version and hash true when it brings itself up to date) |
 | Copies of files it replaced | `plugins\spotify_radio\backup\<date-time>\` |
 | Two settings in `vise.ini` | `enable_overlay = false` and `frame_gen_compat = safe`, changed in place. The old file is kept in the backup folder. A missing `vise.ini` is written new. Mods that draw with ViceHook's overlay stay hidden with them. |
 | The loader, only when you press Get the loader | `xinput1_4.dll`, `vise_core.dll`, `ViceHook.dll`, `profiles\1.0.2.1.json`, `profiles\natives.1.0.2.1.json`, `licenses\VISE-*.txt`; for larp-more-better also `vise-bundle.json` |
@@ -89,7 +90,7 @@ the game, does not ask for an account or a password, and sends nothing anywhere.
 
 Removing follows the list:
 
-- The plugin and its text files go.
+- The plugin and its text files go, and the older plugin its own update kept in `plugins\spotify_radio\update\`.
 - A loader file goes only if this program (or `tools/install.py`) placed it, if it was not
   changed since, and if no other plugin lies in `plugins\`. What it replaced comes back. If another
   loader took its place since, all of the loader's files stay.

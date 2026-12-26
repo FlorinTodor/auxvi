@@ -151,7 +151,14 @@ pub struct Layout {
     pub near: &'static [&'static str],
 }
 
-pub const LAYOUTS: [Layout; 7] = [
+pub const LAYOUTS: [Layout; 8] = [
+    Layout {
+        name: "Vodka Continued",
+        root: "vodka-continued",
+        engine: "vodka-continued",
+        files: &[("vodka-continued/vodka-continued.exe", "engine"), ("vodka-continued/vodka-continued-launcher.exe", "launcher")],
+        near: &["vodka-continued/data"],
+    },
     Layout {
         name: "VODKA",
         root: "VODKA",

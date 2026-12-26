@@ -30,7 +30,7 @@ use crate::audio::{CHANNELS, RATE};
 use crate::queued::{self, Added, Upcoming};
 use crate::tap::{self, Held, QUIET};
 
-const PROGRAM: &str = "soloist.exe";
+pub(crate) const PROGRAM: &str = "soloist.exe";
 const NO_WINDOW: u32 = 0x0800_0000;
 /// How the sound flowed is written to the log this often while someone listens.
 const FLOW_EVERY: Duration = Duration::from_secs(60);
@@ -43,6 +43,11 @@ const QUIET_EVERY: Duration = Duration::from_millis(250);
 const ASK_EVERY: Duration = Duration::from_secs(3);
 const PORT_WAIT: Duration = Duration::from_secs(15);
 const RETRY: Duration = Duration::from_secs(10);
+/// Spotify starts a picked song within half a second as a rule, and now and then only after seven or eight:
+/// after this long the player on this PC starts it itself.
+const PICK_ALONE: Duration = Duration::from_millis(1200);
+/// Spotify's own start, inside the playlist, may still come this long after.
+const PICK_KEPT: Duration = Duration::from_secs(20);
 const VOLUME_STEP: i64 = 8;
 /// With songs queued and nothing playing, the player is asked to carry on this often before the start of the
 /// settings is played instead.
@@ -156,10 +161,63 @@ struct Inner {
     commands: Vec<Value>,
     /// The listener paused it themselves: it stays paused when they come back.
     held_by_listener: bool,
+    /// The song that was picked, while it is on its way from Spotify.
+    pick: Option<Pick>,
     wanted_volume: u32,
     /// The songs somebody put into the queue, and the last of them, to be told.
     queue: queued::Own,
     added: Option<Added>,
+}
+
+/// A song that was picked. Spotify is asked over the web to start it inside its playlist, so that the rest
+/// follows; the player here can only start it alone. Mostly Spotify is quick. When it is not, the song starts
+/// alone, and Spotify's start, which comes later and begins the song anew, is moved on to where it was.
+#[derive(Debug, PartialEq)]
+struct Pick {
+    uri: String,
+    at: Instant,
+    /// The player was told to start it alone; and it plays.
+    alone: bool,
+    plays: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum Came {
+    Nothing,
+    /// Spotify started it.
+    There,
+    /// It played alone, and Spotify started it anew.
+    Again,
+}
+
+impl Pick {
+    /// A song that stands no further than this, in ms, has just begun.
+    const BEGUN: f64 = 1500.0;
+
+    fn new(uri: &str, at: Instant) -> Pick {
+        Pick { uri: uri.to_string(), at, alone: false, plays: false }
+    }
+
+    /// The song to start alone, once, when Spotify takes too long.
+    fn start_alone(&mut self, now: Instant) -> Option<String> {
+        (!self.alone && now.duration_since(self.at) >= PICK_ALONE).then(|| {
+            self.alone = true;
+            self.uri.clone()
+        })
+    }
+
+    /// The player says that `uri` plays and stands at `at`; it stood at `heard` by our own clock (both ms).
+    fn came(&mut self, uri: &str, at: f64, heard: f64) -> Came {
+        if uri != self.uri || at > Pick::BEGUN {
+            Came::Nothing
+        } else if !self.alone {
+            Came::There
+        } else if !std::mem::replace(&mut self.plays, true) || heard < 2.0 * Pick::BEGUN {
+            Came::Nothing
+        } else {
+            Came::Again
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -240,7 +298,9 @@ impl Soloist {
     }
 
     pub fn skip(&self, forward: bool) {
-        self.inner().commands.push(command(if forward { "skip_next" } else { "skip_prev" }));
+        let mut inner = self.inner();
+        inner.pick = None;
+        inner.commands.push(command(if forward { "skip_next" } else { "skip_prev" }));
     }
 
     pub fn seek_by(&self, seconds: f64) {
@@ -323,12 +383,21 @@ impl Soloist {
     pub fn play(&self, uri: &str) {
         let mut inner = self.inner();
         inner.held_by_listener = false;
+        // Spotify refused to start it inside its playlist, and it plays alone already.
+        if inner.pick.take().is_some_and(|pick| pick.uri == uri && pick.alone) {
+            return;
+        }
         inner.commands.push(json!({ "type": "command", "command": "play", "uri": uri }));
     }
 
     /// Something was started on this device from elsewhere at the listener's wish: a pause of theirs is over.
     pub fn started(&self) {
         self.inner().held_by_listener = false;
+    }
+
+    /// `uri` was picked and Spotify was asked to start it inside its playlist: see `Pick`.
+    pub fn picked(&self, uri: &str) {
+        self.inner().pick = Some(Pick::new(uri, Instant::now()));
     }
 
     /// Runs Soloist and the link to it until `stop`; the child is closed on the way out.
@@ -364,6 +433,12 @@ impl Soloist {
             }
         }
         self.pid.store(0, Ordering::SeqCst);
+    }
+
+    /// Another source was chosen: the player is ended and takes no memory, until it is wanted again.
+    pub fn park(&self, on: bool) {
+        self.held.store(on, Ordering::SeqCst);
+        self.wake();
     }
 
     /// The player is tried again now, not after its usual wait: something it lacked may be there.
@@ -538,6 +613,14 @@ impl Soloist {
                 let listening = inner.sound.listening();
                 let playing = inner.status == "playing" || inner.status == "buffering";
                 let may_ask = asked_at.is_none_or(|at| at.elapsed() >= ASK_EVERY);
+                inner.pick = inner.pick.take().filter(|pick| pick.at.elapsed() < PICK_KEPT);
+                // The song before is not taken up again while a picked one is on its way.
+                let coming = inner.pick.as_ref().is_some_and(|pick| !pick.alone);
+                if let Some(uri) = inner.pick.as_mut().and_then(|pick| pick.start_alone(Instant::now())) {
+                    (self.log)("Spotify: Spotify is slow to start the pick: the player starts it itself");
+                    asked_at = Some(Instant::now());
+                    send.push(json!({ "type": "command", "command": "play", "uri": uri }));
+                }
                 // Another radio than the listener's own plays what the device plays, but does not take
                 // the account's playback over from wherever else it is: only their own radio does.
                 let own = inner.sound.own();
@@ -565,10 +648,10 @@ impl Soloist {
                     if !inner.active && own && may_ask && !inner.away {
                         asked_at = Some(Instant::now());
                         send.push(command("activate"));
-                        if !inner.held_by_listener {
+                        if !inner.held_by_listener && !coming {
                             send.push(command("play"));
                         }
-                    } else if inner.active && !playing && paused_by_us && !inner.held_by_listener && may_ask {
+                    } else if inner.active && !playing && paused_by_us && !inner.held_by_listener && !coming && may_ask {
                         asked_at = Some(Instant::now());
                         // Nothing to carry on with: the start of the settings, once. Songs waiting in the
                         // queue are something: they are given their chance before it.
@@ -669,12 +752,32 @@ impl Soloist {
                     if item.uri != inner.item.uri {
                         (self.log)(&format!("Spotify: {} - {}", item.by, item.title));
                         inner.position = (0.0, unix_ms(), 1.0);
+                        // It has changed to the one that was picked: that is enough, wherever it stands.
+                        if inner.pick.as_mut().is_some_and(|pick| pick.came(&item.uri, 0.0, 0.0) == Came::There)
+                            && let Some(pick) = inner.pick.take()
+                        {
+                            (self.log)(&format!("Spotify: the pick is there after {} ms", pick.at.elapsed().as_millis()));
+                        }
                     }
                     inner.item = item;
                 }
                 let position = &event["position"];
                 if let (Some(at), Some(stamp)) = (position["position_ms"].as_f64(), position["timestamp_ms"].as_f64()) {
                     let speed = position["speed"].as_f64().unwrap_or(1.0);
+                    let (uri, heard) = (inner.item.uri.clone(), position_now(&inner));
+                    match inner.pick.as_mut().map_or(Came::Nothing, |pick| pick.came(&uri, at, heard)) {
+                        Came::Nothing => {}
+                        Came::There => {
+                            if let Some(pick) = inner.pick.take() {
+                                (self.log)(&format!("Spotify: the pick is there after {} ms", pick.at.elapsed().as_millis()));
+                            }
+                        }
+                        Came::Again => {
+                            (self.log)("Spotify: the pick's playlist came after it: the song goes on where it was");
+                            inner.pick = None;
+                            inner.commands.push(json!({ "type": "command", "command": "seek", "position_ms": heard as u64 }));
+                        }
+                    }
                     inner.position = (at, stamp, if speed > 0.0 { speed } else { 1.0 });
                     if speed == 0.0 && inner.status == "playing" {
                         inner.position.1 = unix_ms();
@@ -790,10 +893,10 @@ fn end_stale(data: &Path) {
 }
 
 /// Ends the child with the game, however the game ends: Windows closes the job when its last handle goes.
-struct Job(isize);
+pub(crate) struct Job(isize);
 
 impl Job {
-    fn holding(child: &Child) -> Option<Job> {
+    pub(crate) fn holding(child: &Child) -> Option<Job> {
         unsafe {
             let job = CreateJobObjectW(None, None).ok()?;
             let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
@@ -906,5 +1009,20 @@ mod tests {
         soloist.fill(&mut out, true);
         assert_eq!(asked(&soloist), (true, true));
         assert_eq!((soloist.now().app, soloist.now().volume), (App::NotUsed, 80));
+    }
+
+    #[test]
+    fn a_pick_spotify_is_slow_with_starts_alone_and_goes_on_where_it_was() {
+        let start = Instant::now();
+        // Quick: nothing else is done. Also when the song that plays already is picked once more.
+        let mut pick = Pick::new("a", start);
+        assert_eq!(pick.start_alone(start + Duration::from_millis(500)), None);
+        assert_eq!((pick.came("old", 0.0, 9000.0), pick.came("a", 60_000.0, 60_000.0), pick.came("a", 0.0, 60_000.0)), (Came::Nothing, Came::Nothing, Came::There));
+        // Slow: started alone, once.
+        let mut pick = Pick::new("a", start);
+        assert_eq!((pick.start_alone(start + PICK_ALONE), pick.start_alone(start + 2 * PICK_ALONE)), (Some("a".into()), None));
+        assert_eq!((pick.came("a", 0.0, 0.0), pick.came("a", 1400.0, 1400.0), pick.came("a", 5000.0, 5000.0)), (Came::Nothing, Came::Nothing, Came::Nothing));
+        // Then Spotify's own start comes and would begin it anew.
+        assert_eq!(pick.came("a", 0.0, 6400.0), Came::Again);
     }
 }

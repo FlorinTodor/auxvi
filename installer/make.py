@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 NAMES = ["plugins/spotify_radio.asi", "plugins/spotify_radio/LICENSE.txt", "plugins/spotify_radio/DISCLAIMER.txt", "plugins/spotify_radio/INSTALL.txt"]
 EXE = "AuxVI-Setup.exe"
 # The programs the game runs in, as src/runners.rs has them.
-ENGINES = ["vodka.exe", "larp.exe", "larp-znver5.exe", "clancy.exe", "tequila.exe", "victory-amd.exe"]
+ENGINES = ["vodka-continued.exe", "vodka.exe", "larp.exe", "larp-znver5.exe", "clancy.exe", "tequila.exe", "victory-amd.exe"]
 
 
 def running():
@@ -91,7 +91,7 @@ def main():
         sys.exit("the build failed: the lines above say why")
     data = exe.read_bytes()
     page = (files / NAMES[3]).read_text(encoding="utf-8", errors="replace").splitlines()[1:2]
-    if personal(data, [line.strip() for line in page if line.startswith("https://")]):
+    if personal(data, [line.strip() for line in page if line.startswith("https://")] + ["MenfaMAN/auxvi"]):
         sys.exit(f"{exe} still holds this PC's user name or home folder: do not pass it on")
     inside = subprocess.run([str(exe), "--version"], capture_output=True, text=True).stdout.strip()
     print(f"{exe}: {len(data)} bytes ({len(data) / 1048576:.2f} MB), of which the plugin is {(files / NAMES[0]).stat().st_size} bytes")

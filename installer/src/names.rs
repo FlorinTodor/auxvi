@@ -15,6 +15,8 @@ pub const OWN_FOLDER: &str = "plugins/spotify_radio";
 pub const MANIFEST: &str = "plugins/spotify_radio/installed.json";
 /// Copies of files that were replaced.
 pub const BACKUP: &str = "plugins/spotify_radio/backup";
+/// Where the plugin keeps the one it replaced when it brings itself up to date.
+pub const UPDATE: &str = "plugins/spotify_radio/update";
 /// Its first line names the version of an unpacked zip.
 pub const INSTALL_TXT: &str = "plugins/spotify_radio/INSTALL.txt";
 /// The disclaimer as it ships with the mod.

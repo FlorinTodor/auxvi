@@ -53,7 +53,7 @@ fn entries(foot: &Foot, hints: &Hints, take: &str, back: &str, episode: bool, on
     if pad {
         entries.push(alone(one("X"), "Pause"));
         entries.push(alone(one("Y"), "Next"));
-        entries.push((b.to_string(), vec!["\u{2191}".to_string(), "\u{2193}".to_string()], "Volume".to_string()));
+        entries.push((b.to_string(), vec!["LT".to_string(), "RT".to_string()], "Volume".to_string()));
     } else {
         // A keyboard has keys of its own for these, whatever is open.
         entries.push(alone(hints.track.to_vec(), track));

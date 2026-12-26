@@ -69,6 +69,8 @@ pub struct Config {
     pub spotify_app: bool,
     /// Where the music comes from until the listener sets that in the game: which of `prefs::SOURCES`.
     pub source: usize,
+    /// Newer releases are put in place by themselves, until the listener sets that in the game.
+    pub updates: bool,
     /// The Spotify app on the game's phone: a tile on its home screen.
     pub phone: bool,
     /// Where the phone's glass is on the screen, at the wheel and on foot, when the game cannot say where
@@ -169,6 +171,7 @@ impl Default for Config {
             demo_sound: false,
             spotify_app: true,
             source: 0,
+            updates: true,
             phone: false,
             phone_car: Place::CAR,
             phone_foot: Place::FOOT,
@@ -281,6 +284,10 @@ impl Config {
             "# Your own picture for the tile on the radio menu (a square PNG or JPEG). Empty: the plugin's.".to_string(),
             format!("spotify_logo = {}", self.spotify_logo.display()),
             String::new(),
+            "# Once in each run of the game GitHub is asked for a newer AuxVI, which is put in place for the next".to_string(),
+            "# start. no: it is never asked. What you set on the Settings page in the game wins.".to_string(),
+            format!("updates = {}", yes(self.updates)),
+            String::new(),
             "# The Spotify app on the game's phone: a tile on its home screen that opens Home, Search, Your".to_string(),
             "# Library and what is playing, worked with the phone's own buttons. Off as it comes: yes switches it on.".to_string(),
             format!("phone = {}", yes(self.phone)),
@@ -370,6 +377,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
                 Some(source) => config.source = source,
                 None => unknown.push(format!("{name} = {value}")),
             },
+            "updates" => config.updates = unless_no,
             "phone" => config.phone = only_yes,
             "phone_car" | "phone_foot" => match Place::read(value) {
                 Some(place) if name == "phone_car" => config.phone_car = place,
@@ -435,7 +443,7 @@ mod tests {
 
     #[test]
     fn the_file_written_reads_back_as_itself() {
-        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, demo_sound: true, spotify_app: false, source: 1, phone: false, phone_car: Place { x: 0.7, y: 0.5, w: 0.2, h: 0.6, turn: -2.5 }, phone_foot: Place { turn: 12.0, ..Place::FOOT }, phone_card: true, phone_track: false, phone_pane: Pane { middle: [0.0, 0.004, 0.01], right: [0.035, 0.0, 0.0], up: [0.0, 0.0, 0.07] }, ..Config::default() };
+        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, demo_sound: true, spotify_app: false, source: 1, updates: false, phone: false, phone_car: Place { x: 0.7, y: 0.5, w: 0.2, h: 0.6, turn: -2.5 }, phone_foot: Place { turn: 12.0, ..Place::FOOT }, phone_card: true, phone_track: false, phone_pane: Pane { middle: [0.0, 0.004, 0.01], right: [0.035, 0.0, 0.0], up: [0.0, 0.0, 0.07] }, ..Config::default() };
         assert_eq!(parse(&config.write()), (config, Vec::new()));
         assert_eq!(parse(&Config::default().write()), (Config::default(), Vec::new()));
         let gain = |text: &str| parse(text).0.spotify_gain;
@@ -452,7 +460,7 @@ mod tests {
         assert_eq!((places.phone_car, places.phone_foot, places.phone), (Place::CAR, Place { x: 0.4, y: 0.5, w: 0.2, h: 0.6, turn: 8.0 }, false));
         assert_eq!((config.next, config.volume, config.back), (keys::PAGE_DOWN, 10.0, 0x4A));
         let (sources, named) = parse("source = youtube music\nsource = Deezer");
-        assert_eq!((sources.source, named), (1, vec!["source = Deezer".to_string()]));
+        assert_eq!((sources.source, named), (3, vec!["source = Deezer".to_string()]));
         assert_eq!(config.source, 0);
         // The key that saves a song can be none at all.
         for (text, key) in [("save_song =", 0), ("save_song = none", 0), ("save_song = F7", 0x76), ("", 0xBF)] {

@@ -161,6 +161,7 @@ pub fn library_rows(filter: Option<usize>, library: &Library) -> Vec<Entry> {
     let of = |source: Source| library.get(&source).rows.clone();
     let mut rows = Vec::new();
     if filter.is_none_or(|kind| kind == 0) {
+        rows.extend(library.takes_links().then(crate::free::add_card));
         rows.extend(library.liked_songs().map(liked));
         rows.extend(of(Source::Playlists));
     }
@@ -247,6 +248,8 @@ pub enum Focus {
 }
 
 pub struct App {
+    /// The choice of the source is open, on this one.
+    pub choosing: Option<usize>,
     pub section: usize,
     pub zone: Zone,
     /// What is opened in each section: a playlist, an album or a show.
@@ -280,7 +283,7 @@ pub struct App {
 
 impl Default for App {
     fn default() -> App {
-        App { section: HOME, zone: Zone::Content, detail: [None, None, None], player: None, home_row: 0, home_filter: 0, home_chip: None, from: None, home_columns: Vec::new(), search: Search::default(), keyboard: None, search_at: 0, search_first: 0, recent: Vec::new(), filter: None, lib_at: LibAt::Row(0), lib_first: 0, back_to: None, held: None }
+        App { choosing: None, section: HOME, zone: Zone::Content, detail: [None, None, None], player: None, home_row: 0, home_filter: 0, home_chip: None, from: None, home_columns: Vec::new(), search: Search::default(), keyboard: None, search_at: 0, search_first: 0, recent: Vec::new(), filter: None, lib_at: LibAt::Row(0), lib_first: 0, back_to: None, held: None }
     }
 }
 
@@ -297,7 +300,7 @@ impl App {
 
     /// Everything of this that a page shows, in a line: the page is painted anew when it changes.
     pub fn stamp(&self) -> String {
-        format!("{} {:?} {:?} {:?} {} {:?} [{}] {:?} {} {} {:?} {:?} {:?} {}", self.section, self.zone, self.detail, self.player, self.home_row, self.home_columns, self.search.text, self.keyboard, self.search_at, self.search_first, self.recent, self.filter, self.lib_at, self.lib_first) + &format!(" {} {:?} {:?}", self.home_filter, self.home_chip, self.from)
+        format!("{} {:?} {:?} {:?} {} {:?} [{}] {:?} {} {} {:?} {:?} {:?} {}", self.section, self.zone, self.detail, self.player, self.home_row, self.home_columns, self.search.text, self.keyboard, self.search_at, self.search_first, self.recent, self.filter, self.lib_at, self.lib_first) + &format!(" {} {:?} {:?}", self.home_filter, self.home_chip, self.from) + &format!("{:?}", self.choosing)
     }
 
     /// Where the listener is, in words, for the log.
@@ -473,6 +476,19 @@ impl App {
 
     /// One press of the phone's buttons.
     pub fn press(&mut self, press: Press, around: &Around) -> Did {
+        if let Some(at) = self.choosing {
+            match press {
+                Press::Up => self.choosing = Some(at.saturating_sub(1)),
+                Press::Down => self.choosing = Some((at + 1).min(crate::prefs::SOURCES.len() - 1)),
+                Press::Take => {
+                    self.choosing = None;
+                    return Did::Asked(Asked::Choose(at));
+                }
+                Press::Back => return Did::Leave,
+                _ => {}
+            }
+            return Did::Nothing;
+        }
         if self.keyboard.is_some() {
             return self.on_keys(press, around);
         }
@@ -658,6 +674,9 @@ impl App {
             (Press::Right, None) => self.home_columns[row] = (column + 1).min(last(row)),
             (Press::Take, None) => {
                 if let Some(card) = rows[row].cards().get(column) {
+                    if card.uri == crate::free::ADD {
+                        return (Did::Asked(Asked::Add), Edge::Within);
+                    }
                     self.open(card, around.library);
                 }
             }
@@ -757,6 +776,7 @@ impl App {
             (LibAt::Row(row), Press::Up) => self.lib_at = LibAt::Row(row - 1),
             (LibAt::Row(row), Press::Down) if row + 1 >= rows.len() => return (Did::Nothing, Edge::Past),
             (LibAt::Row(row), Press::Down) => self.lib_at = LibAt::Row(row + 1),
+            (LibAt::Row(row), Press::Take) if rows[row].uri == crate::free::ADD => return (Did::Asked(Asked::Add), Edge::Within),
             (LibAt::Row(row), Press::Take) => self.open(&rows[row], around.library),
             _ => {}
         }

@@ -19,6 +19,7 @@ use crate::webapi::Entry;
 /// The newer page (a bar at the foot, what plays above it, the sections' pages), painted for `app`.
 #[path = "app_view.rs"]
 pub mod app_view;
+pub(crate) use app_view::{repeat_sign, section_sign, shuffle_sign};
 #[path = "glass_rest.rs"]
 mod rest;
 
@@ -634,7 +635,7 @@ impl Glass {
             (Some(detail), Some(listing)) => format!("{:?} {} {} {}", detail.source, detail.first, listing.rows.len(), listing.done),
             _ => format!("{} {} {}", nav.tab, nav.first(), rows.len()),
         };
-        let painted_for = format!("{view} {} {} {} {} {} {} {} {:?} {tuned} {said} {accent:?} {}", crate::larp::on_headphones(), library.version(), now.uri, now.paused, now.shuffle, now.cover, now.episode, now.app, library.connected());
+        let painted_for = format!("{view} {} {} {:?} {} {} {} {} {:?} {tuned} {said} {accent:?} {}", crate::larp::on_headphones(), library.version(), (&now.uri, &now.by), now.paused, now.shuffle, now.cover, now.episode, now.app, library.connected());
         if painted_for != self.painted_for || fresh {
             self.painted_for = painted_for;
             let Layer { canvas, version, .. } = &mut self.layers[PAGE_LAYER];
@@ -813,8 +814,8 @@ fn paint_pieces(canvas: &mut Canvas, fonts: &Fonts) {
 
 /// The station's sign and its name, along the top.
 fn paint_top(canvas: &mut Canvas, fonts: &Fonts) {
-    screen::logo(canvas, SIDE as f32, 14.0, 30.0);
-    canvas.text(fonts, Face::Bold, 22.0, (SIDE + 40) as f32, 37.0, WHITE, "Spotify");
+    screen::sign(canvas, App::NotUsed, SIDE as f32, 14.0, 30.0);
+    canvas.text(fonts, Face::Bold, 22.0, (SIDE + 40) as f32, 37.0, WHITE, if crate::ytmusic::chosen() { crate::ytmusic::STATION } else { "Spotify" });
 }
 
 fn paint_tabs(canvas: &mut Canvas, fonts: &Fonts, chosen: usize, accent: Color) {
@@ -827,7 +828,7 @@ fn paint_tabs(canvas: &mut Canvas, fonts: &Fonts, chosen: usize, accent: Color) 
 
 /// The sign of the next song (a triangle and a bar), or mirrored that of the one before, `side` wide
 /// with its middle at `cx`, `cy`.
-fn skip_sign(canvas: &mut Canvas, cx: f32, cy: f32, side: u32, forward: bool, color: Color) {
+pub(crate) fn skip_sign(canvas: &mut Canvas, cx: f32, cy: f32, side: u32, forward: bool, color: Color) {
     let mut sign = Canvas::new(side, side);
     sign.play_sign(0.0, 0.0, side as f32 * 0.86, WHITE);
     let bar = (side as f32 * 0.14).round() as i32;
@@ -851,7 +852,7 @@ fn paint_playing(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now,
     let (left, room) = (NOW_BAR[0] as f32, NOW_BAR[2] as f32);
     if now.uri.is_empty() {
         canvas.round([x, NOW_TOP, NOW_COVER as i32, NOW_COVER as i32], 14.0, screen::NO_COVER);
-        screen::logo(canvas, middle - 60.0, NOW_TOP as f32 + (NOW_COVER as f32 - 120.0) / 2.0, 120.0);
+        screen::sign(canvas, App::NotUsed, middle - 60.0, NOW_TOP as f32 + (NOW_COVER as f32 - 120.0) / 2.0, 120.0);
         let (what, how) = match now.app {
             App::NotUsed => ("Nothing is playing", "Pick something in Home or your playlists"),
             App::Open => ("Nothing is playing", "Play something in the Spotify app"),
@@ -959,7 +960,7 @@ fn paint_detail(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, detail: &De
     }
     if listing.rows.is_empty() {
         let words = match (&listing.failed, listing.done) {
-            (Some(_), _) => "Spotify does not list what is in this one",
+            (Some(_), _) => "What is in this one is not listed",
             (None, false) => "Loading...",
             (None, true) => "Nothing in here",
         };

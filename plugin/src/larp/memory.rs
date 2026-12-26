@@ -89,9 +89,9 @@ pub fn start(at: u64, code: &[u8]) -> Start {
 /// Where the code at `at` jumps to when it begins with a jump that ends outside `game`; `read` gives the
 /// code at an address.
 fn leaves(at: u64, code: &[u8], game: std::ops::Range<u64>, read: &dyn Fn(u64) -> Option<Vec<u8>>) -> Option<u64> {
-    let mut to = jump(at, code)?;
+    let mut to = jump(at, code, read)?;
     for _ in 0..HOPS {
-        match read(to).and_then(|next| jump(to, &next)) {
+        match read(to).and_then(|next| jump(to, &next, read)) {
             Some(further) => to = further,
             None => break,
         }
@@ -99,13 +99,18 @@ fn leaves(at: u64, code: &[u8], game: std::ops::Range<u64>, read: &dyn Fn(u64) -
     (!game.contains(&to)).then_some(to)
 }
 
-/// Where the jump that `code` (standing at `at`) begins with goes: `jmp rel32`, `jmp [rip+0]` with the
-/// address after it, or `mov rax, address; jmp rax`.
-fn jump(at: u64, code: &[u8]) -> Option<u64> {
+/// Where the jump that `code` (standing at `at`) begins with goes: `jmp rel32`, `jmp [rip+n]` with the
+/// address kept there (the next bytes, or a table of imports: larp-more-better 0.9 builds its game file
+/// so), or `mov rax, address; jmp rax`.
+fn jump(at: u64, code: &[u8], read: &dyn Fn(u64) -> Option<Vec<u8>>) -> Option<u64> {
     let word = |from: usize| code.get(from..from + 8).map(|bytes| u64::from_le_bytes(bytes.try_into().unwrap_or_default()));
     match code {
         [0xe9, a, b, c, d, ..] => Some(at.wrapping_add(5).wrapping_add(i32::from_le_bytes([*a, *b, *c, *d]) as i64 as u64)),
         [0xff, 0x25, 0, 0, 0, 0, ..] => word(6),
+        [0xff, 0x25, a, b, c, d, ..] => {
+            let kept = read(at.wrapping_add(6).wrapping_add(i32::from_le_bytes([*a, *b, *c, *d]) as i64 as u64))?;
+            kept.get(..8).map(|bytes| u64::from_le_bytes(bytes.try_into().unwrap_or_default()))
+        }
         [0x48, 0xb8, _, _, _, _, _, _, _, _, 0xff, 0xe0, ..] => word(2),
         _ => None,
     }
@@ -223,5 +228,22 @@ mod tests {
         by_register.extend(hook.to_le_bytes());
         by_register.extend([0xff, 0xe0]);
         assert_eq!(leaves(LOCK, &by_register, GAME, &nothing), Some(hook));
+    }
+
+    #[test]
+    fn a_jump_through_the_table_of_imports_is_a_replaced_function() {
+        // larp-more-better 0.9.0: the lock jumps into a section added behind the game's own, and from there
+        // through an entry of the import table (`ff 25 12 71 ff ff`), as its converted larp.exe has it.
+        let start = [0xe9, 0x8b, 0x25, 0x0f, 0x0b, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x28, 0x8b, 0x69, 0x1c, 0x48];
+        let (stub, entry, hook) = (GAME.start + 0xb0f_70d0, GAME.start + 0xb0e_e1e8, 0x7ff6_0000_2000u64);
+        let mut through = vec![0xff, 0x25, 0x12, 0x71, 0xff, 0xff];
+        through.extend([0xcc; 10]);
+        let game = GAME.start..GAME.start + 190_074_880;
+        let read = move |at: u64| match at {
+            at if at == stub => Some(through.clone()),
+            at if at == entry => Some([hook.to_le_bytes(), [0; 8]].concat()),
+            _ => None,
+        };
+        assert_eq!(leaves(LOCK, &start, game, &read), Some(hook));
     }
 }

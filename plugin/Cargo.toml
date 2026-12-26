@@ -1,6 +1,6 @@
 [package]
 name = "spotify_radio"
-version = "0.8.1"
+version = "0.9.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 authors = ["mat.nikola", "the authors of ViceRadio"]
@@ -60,6 +60,9 @@ path = "src/bin/appshot.rs"
 name = "memcheck"
 path = "src/bin/memcheck.rs"
 
+[features]
+robot = []
+
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 flate2 = "1"
@@ -86,7 +89,7 @@ windows = { version = "0.62", features = [
     "Win32_System_JobObjects",
     "Win32_System_Ole",
     "Win32_System_Registry",
-    "Win32_System_Threading",
+    "Win32_System_Threading", "Win32_System_ProcessStatus",
     "Win32_System_Variant",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
@@ -94,3 +97,15 @@ windows = { version = "0.62", features = [
 
 [profile.release]
 panic = "abort"
+
+[[bin]]
+name = "newshot"
+path = "src/bin/newshot.rs"
+
+[[bin]]
+name = "updatecheck"
+path = "src/bin/updatecheck.rs"
+
+[[bin]]
+name = "tubecheck"
+path = "src/bin/tubecheck.rs"

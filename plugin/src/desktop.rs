@@ -16,6 +16,7 @@
 //!   window stays silent until it has stopped or is gone, however long that takes; with the game gone too,
 //!   the guard waits for it.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -48,10 +49,24 @@ const STORE_NAME: &str = "spotifyab.spotifymusic";
 const TICK: Duration = Duration::from_millis(40);
 /// The app's processes are looked for this often, and what it plays is read this often.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// The PC's processes are listed again after this at the latest: the list takes 15 ms of processor time where
+/// many programs run. In between the app's first process is asked whether it is still there, and a sound
+/// session of a process that is not in the list has it read again at once.
+const LIST_EVERY: Duration = Duration::from_secs(10);
+/// And this often while the app is closed and nobody is tuned in to it.
+const LIST_CLOSED_EVERY: Duration = Duration::from_secs(3);
+/// So many processes that had a sound session and are gone are remembered at most.
+const GONE_MOST: usize = 64;
 const READ_EVERY: Duration = Duration::from_millis(200);
 /// And this often while the station plays through the own player: the app is only kept an eye on.
 const READ_IDLE_EVERY: Duration = Duration::from_secs(2);
 const QUIET_EVERY: Duration = Duration::from_millis(250);
+/// The unseen browser is steered by us, so nothing happens in it that was not asked for: this long after the last
+/// such thing it is looked at only so often. Asking Windows five times a second was most of what the plugin took.
+const CALM_AFTER: Duration = Duration::from_secs(8);
+const CALM_EVERY: Duration = Duration::from_secs(2);
+const CALM_TICK: Duration = Duration::from_millis(150);
+const CALM_LOOK: Duration = Duration::from_secs(5);
 /// Windows' media controls are asked for again this long after they could not be had.
 const CONTROLS_EVERY: Duration = Duration::from_secs(5);
 /// The same thing is not asked of the app twice within this.
@@ -110,23 +125,32 @@ impl Program {
         if note.file_name().is_some_and(|name| name == ytmusic::NOTE) { Program::Window(note.with_file_name(ytmusic::FOLDER)) } else { Program::Spotify }
     }
 
-    /// Its first process and all of them; None while it does not run.
-    fn find(&self) -> Option<(u32, Vec<u32>)> {
+    /// Its first process and all of them among `all`, the processes of the PC; None while it does not run.
+    fn find(&self, all: &[(u32, u32, String)]) -> Option<(u32, Vec<u32>)> {
         match self {
-            Program::Spotify => app_among(&processes()),
+            Program::Spotify => app_among(all),
             Program::Window(profile) => {
                 // A browser may run on for a while without a window: that is a closed one to the listener.
                 let first = ytmusic::first_process(profile).filter(|first| ytmusic::has_window(*first))?;
-                Some((first, ytmusic::tree(first, &processes()))).filter(|(_, all)| !all.is_empty())
+                Some((first, ytmusic::tree(first, all))).filter(|(_, ours)| !ours.is_empty())
             }
         }
     }
 
-    /// Its processes, also those that live on for a moment without a window: they may still give sound.
-    fn pids(&self) -> Vec<u32> {
+    /// Its processes among `all`, also those that live on for a moment without a window: they may still give sound.
+    fn pids(&self, all: &[(u32, u32, String)]) -> Vec<u32> {
         match self {
-            Program::Spotify => self.find().map(|(_, all)| all).unwrap_or_default(),
-            Program::Window(profile) => ytmusic::first_process(profile).map(|first| ytmusic::tree(first, &processes())).unwrap_or_default(),
+            Program::Spotify => app_among(all).map(|(_, ours)| ours).unwrap_or_default(),
+            Program::Window(profile) => ytmusic::first_process(profile).map(|first| ytmusic::tree(first, all)).unwrap_or_default(),
+        }
+    }
+
+    /// Whether its first process is another than `root`, the one it was (0: it was closed), as far as that can
+    /// be told without the list of the PC's processes: a Spotify app that was opened is found only in that.
+    fn moved(&self, root: u32) -> bool {
+        match self {
+            Program::Spotify => root != 0 && !runs(root),
+            Program::Window(profile) => ytmusic::first_process(profile).filter(|first| ytmusic::has_window(*first)).unwrap_or_default() != root,
         }
     }
 
@@ -228,6 +252,12 @@ pub fn app_among(processes: &[(u32, u32, String)]) -> Option<(u32, Vec<u32>)> {
     let started_by = |root: u32| ours.iter().filter(|(_, parent)| *parent == root).count();
     let root = ours.iter().filter(|(id, parent)| !all.contains(parent) || parent == id).map(|(id, _)| *id).max_by_key(|root| (started_by(*root), std::cmp::Reverse(*root)))?;
     Some((root, all))
+}
+
+/// Whether the PC's processes are listed again, `since` it was done last, for an app that was `open` then and
+/// `moved` since or not, with someone tuned in or not (`awaited`).
+fn list_due(since: Option<Duration>, open: bool, moved: bool, awaited: bool) -> bool {
+    moved || since.is_none_or(|since| since >= if open { LIST_EVERY } else if awaited { LOOK_EVERY } else { LIST_CLOSED_EVERY })
 }
 
 /// Every process of the PC: its id, its parent's id and its program's name.
@@ -339,12 +369,15 @@ pub enum Repair {
 /// thread it is called on.
 pub fn repair(note: &Path) -> Repair {
     let program = Program::of_note(note);
-    if program == Program::Spotify { repair_of(note, &program.pids()) } else { repair_window(note, &program, &program.pids(), controls_of_windows().as_ref()) }
+    let ours = program.pids(&processes());
+    if program == Program::Spotify { repair_of(note, &ours) } else { repair_window(note, &program, &ours, controls_of_windows().as_ref()) }
 }
 
 /// `repair` for the window, whose processes are `ours`: only once it is silent.
 fn repair_window(note: &Path, program: &Program, ours: &[u32], manager: Option<&Manager>) -> Repair {
-    spare(ours, &processes(), std::fs::read_to_string(note).ok().as_deref().and_then(read_note).unwrap_or(FULL));
+    let (others, level) = (ytmusic::others(ours, &processes()), std::fs::read_to_string(note).ok().as_deref().and_then(read_note).unwrap_or(FULL));
+    spare(&|pid| others.contains(&pid), level);
+    kept::mend_all(level.volume);
     let down = tap::levels(&|pid| ours.contains(&pid)).iter().any(|level| level.volume <= DOWN);
     if down && (program.says_it_plays(manager) || !stays_silent(&|| gives_sound(ours), SETTLE)) {
         // With it whatever sound it began meanwhile.
@@ -384,13 +417,12 @@ fn remember(known: &mut Vec<u32>, now: &[u32], processes: &[(u32, u32, String)])
     known.extend_from_slice(now);
 }
 
-/// The listener's own browser is the same program as the window (whose processes are `ours`): what it
-/// plays next would come up as quiet as the window was turned down, because Windows keeps one volume for
-/// the program (`kept`). That is put back to `level`, and so is what came up quiet already.
-fn spare(ours: &[u32], processes: &[(u32, u32, String)], level: Level) {
-    let others = ytmusic::others(ours, processes);
-    tap::give_back(&|pid| others.contains(&pid), level);
-    kept::mend(&ytmusic::PROGRAMS, level.volume);
+/// The listener's own browser is the same program as the window (`others`: its processes): what it plays next
+/// would come up as quiet as the window was turned down, because Windows keeps one volume for the program
+/// (`kept`). That is put back to `level`, and so is what came up quiet already.
+fn spare(others: &dyn Fn(u32) -> bool, level: Level) {
+    tap::give_back(others, level);
+    kept::mend(level.volume);
 }
 
 /// The job (Windows' way of tying programs together) this program runs in, as far as the guard's life
@@ -550,7 +582,8 @@ fn guard_window(pid: u32, note: &Path, program: &Program, say: &dyn Fn(&str)) {
         if taken_over(&text, pid, &runs) {
             return say("the game was started again and looks after the window itself");
         }
-        remember(&mut known, &program.pids(), &processes());
+        let processes = processes();
+        remember(&mut known, &program.pids(&processes), &processes);
         let how = repair_window(note, program, &known, manager.as_ref());
         match how {
             Repair::Plays => {
@@ -607,7 +640,7 @@ pub fn levels() -> Vec<Level> {
 }
 
 pub fn levels_of(program: &Program) -> Vec<Level> {
-    let pids = program.pids();
+    let pids = program.pids(&processes());
     tap::levels(&|pid| pids.contains(&pid))
 }
 
@@ -749,6 +782,8 @@ struct Inner {
     /// The station's own volume on top of the app's sound, 0 to 100.
     volume: u32,
     /// The app is ours for now, and what the capture brings is its sound at the right level.
+    /// When something was last asked of the unseen browser; None for a program that is not steered by us.
+    stirred: Option<Instant>,
     holding: bool,
     taking: bool,
 }
@@ -761,6 +796,8 @@ pub struct Desktop {
     tapped: AtomicU32,
     /// The session volume the app is at, as f32 bits: one over it brings the capture back to full level.
     session: AtomicU32,
+    /// The loudest the capture brought since that was last read, as f32 bits.
+    brought: AtomicU32,
     /// Where the app's own volume is noted while it is turned down.
     note: PathBuf,
     /// The plugin's own file, which Windows runs as the guard; and whether that was done.
@@ -778,6 +815,13 @@ struct Watch {
     pids: Vec<u32>,
     /// The window's processes, those that outlive it for a moment among them: see `remember`.
     known: Vec<u32>,
+    /// The listener's own browsers' processes.
+    others: Vec<u32>,
+    /// Every process of the PC when they were last listed, in order, and when that was.
+    listed: Vec<u32>,
+    listed_at: Option<Instant>,
+    /// Processes that had a sound session and were not in the list: gone, with their session still there.
+    gone: Vec<u32>,
     /// Whether the window gave sound, and when that was looked at.
     heard: Option<(Instant, bool)>,
     /// When the window was asked to pause without being held, and the leaving it was last asked for.
@@ -811,6 +855,40 @@ struct Watch {
     asked: Option<(bool, bool, bool)>,
 }
 
+impl Watch {
+    /// Sound sessions of these processes were met that are not in the list of the PC's processes: it is read
+    /// again at once.
+    fn meet(&mut self, strange: Vec<u32>) {
+        if !strange.is_empty() {
+            self.gone.extend(strange);
+            (self.looked_at, self.listed_at) = (None, None);
+        }
+    }
+
+    /// Takes the ids of `processes` for the list. What had a session and is not among them is gone, and not
+    /// asked after again.
+    fn list(&mut self, processes: &[(u32, u32, String)]) {
+        (self.listed, self.listed_at) = (processes.iter().map(|(pid, ..)| *pid).collect(), Some(Instant::now()));
+        self.listed.sort_unstable();
+        self.gone.retain(|pid| self.listed.binary_search(pid).is_err());
+        self.gone.sort_unstable();
+        self.gone.dedup();
+        self.gone.drain(..self.gone.len().saturating_sub(GONE_MOST));
+        self.listed.extend_from_slice(&self.gone);
+        self.listed.sort_unstable();
+    }
+}
+
+/// Says yes to the processes `ours`, and notes in `strange` those it is asked about that are not `listed`.
+fn asked_about<'a>(ours: &'a [u32], listed: &'a [u32], strange: &'a RefCell<Vec<u32>>) -> impl Fn(u32) -> bool + 'a {
+    move |pid| {
+        if listed.binary_search(&pid).is_err() {
+            strange.borrow_mut().push(pid);
+        }
+        ours.contains(&pid)
+    }
+}
+
 /// The line that says whether the game asks the station for sound at all.
 fn asked_told(wanted: bool, calls: (u32, u32)) -> String {
     format!(
@@ -826,7 +904,7 @@ impl Desktop {
     /// it is: `Program::of_note`); `volume` the station's own, 0 to 100.
     pub fn new(note: PathBuf, volume: u32, log: fn(&str)) -> Desktop {
         let inner = Inner { volume: volume.min(100), ..Inner::default() };
-        Desktop { program: Program::of_note(&note), inner: Mutex::new(inner), tapped: AtomicU32::new(0), session: AtomicU32::new(1.0f32.to_bits()), note, guard: OnceLock::new(), guard_started: AtomicBool::new(false), log }
+        Desktop { program: Program::of_note(&note), inner: Mutex::new(inner), tapped: AtomicU32::new(0), session: AtomicU32::new(1.0f32.to_bits()), brought: AtomicU32::new(0), note, guard: OnceLock::new(), guard_started: AtomicBool::new(false), log }
     }
 
     fn say(&self, line: &str) {
@@ -864,6 +942,30 @@ impl Desktop {
     /// The app is turned down just now and its sound goes to the radio.
     pub fn holding(&self) -> bool {
         self.inner().holding
+    }
+
+    /// Something was asked of the unseen browser: it is looked at closely again for a while.
+    pub fn stir(&self) {
+        self.inner().stirred = Some(Instant::now());
+    }
+
+    /// The unseen browser plays along, and its sound is ours.
+    pub fn calm(&self) -> bool {
+        let inner = self.inner();
+        inner.holding && inner.taking && inner.sound.listening() && inner.stirred.is_some_and(|at| at.elapsed() >= CALM_AFTER)
+    }
+
+    /// Where the sound is lost, for the log: what the program gives to Windows, how it is set there, what the
+    /// capture brought lately (before it is made up for), and what is held for the game. With it whether the program
+    /// itself is silent: a game muted in Windows' mixer mutes the capture too, and then nothing is wrong with it.
+    pub fn told_sound(&self, pid: u32) -> (bool, String) {
+        let processes = processes();
+        let ours = ytmusic::tree(pid, &processes);
+        let given = tap::sounding(&|pid| ours.contains(&pid));
+        let levels = tap::levels(&|pid| ours.contains(&pid));
+        let brought = f32::from_bits(self.brought.swap(0, Ordering::Relaxed));
+        let inner = self.inner();
+        (given.peak < 0.0005, format!("the player gives {:.4} (runs: {}), its sessions stand at {levels:?}, the capture of {} brought {brought:.7} to be made {:.0} times louder, taken: {}, held: {} samples", given.peak, given.running, self.tapped.load(Ordering::Relaxed), self.to_full(), inner.taking, inner.sound.len()))
     }
 
     /// See `Held::hearing`.
@@ -986,7 +1088,7 @@ impl Desktop {
             if watch.mind.holding && watch.down_since.is_none() && watch.catch_until.is_some_and(|until| Instant::now() < until) {
                 self.catch(&mut watch);
             } else {
-                std::thread::sleep(TICK);
+                std::thread::sleep(if self.calm() { CALM_TICK } else { TICK });
             }
         }
         self.leave(&mut watch);
@@ -1005,9 +1107,14 @@ impl Desktop {
             if pid != 0 {
                 let keep = || !stop.load(Ordering::SeqCst) && self.tapped.load(Ordering::SeqCst) == pid;
                 let taken = tap::capture(pid, &|line| self.say(line), &keep, &|| self.to_full(), &mut |samples| {
+                    let most = samples.iter().fold(0.0f32, |most, sample| most.max(sample.abs())) / self.to_full();
+                    if most > f32::from_bits(self.brought.load(Ordering::Relaxed)) {
+                        self.brought.store(most.to_bits(), Ordering::Relaxed);
+                    }
                     // Until it is safe to take it is at a level that is not known: neither heard nor gone by.
                     let taking = self.inner().taking;
-                    if taking {
+                    // The page's own volume is ours: there is no slider of the listener's to make up for.
+                    if taking && !self.is_window() {
                         evener.even(samples);
                     }
                     let mut inner = self.inner();
@@ -1055,7 +1162,7 @@ impl Desktop {
 
     /// One round of looking after the app.
     fn round(&self, watch: &mut Watch) {
-        if watch.looked_at.is_none_or(|at| at.elapsed() >= LOOK_EVERY) {
+        if watch.looked_at.is_none_or(|at| at.elapsed() >= if self.calm() { CALM_LOOK } else { LOOK_EVERY }) {
             watch.looked_at = Some(Instant::now());
             self.look(watch);
         }
@@ -1064,7 +1171,8 @@ impl Desktop {
             (std::mem::take(&mut inner.commands), inner.wanted)
         };
         // What the app plays is read often only while the station takes its sound from it.
-        let read_due = watch.read_at.is_none_or(|at| at.elapsed() >= if wanted || watch.mind.holding { READ_EVERY } else { READ_IDLE_EVERY });
+        let calm = self.calm();
+        let read_due = watch.read_at.is_none_or(|at| at.elapsed() >= if calm { CALM_EVERY } else if wanted || watch.mind.holding { READ_EVERY } else { READ_IDLE_EVERY });
         let session = if watch.root != 0 && (!commands.is_empty() || read_due) { self.controls(watch) } else { None };
         if let Some(session) = &session {
             let can = self.inner().media.as_ref().map(|media| media.can).unwrap_or_default();
@@ -1159,7 +1267,29 @@ impl Desktop {
 
     /// Finds the app's processes, or notes that it is closed.
     fn look(&self, watch: &mut Watch) {
-        let (root, pids) = self.program.find().unwrap_or_default();
+        // A closed window is seen to open without the list; what outlives it for a moment is not.
+        let open = watch.root != 0 || self.is_window() && watch.known.is_empty();
+        if list_due(watch.listed_at.map(|at| at.elapsed()), open, self.program.moved(watch.root), self.inner().wanted) {
+            self.list(watch);
+        }
+        if self.is_window() {
+            if let Some(level) = watch.owed {
+                watch.spared = Some((level, Instant::now()));
+            }
+            watch.spared = watch.spared.filter(|(_, at)| at.elapsed() < SPARE_FOR);
+            if let Some((level, _)) = watch.spared {
+                let strange = RefCell::default();
+                spare(&asked_about(&watch.others, &watch.listed, &strange), level);
+                watch.meet(strange.into_inner());
+            }
+        }
+    }
+
+    /// Reads which processes run on the PC, and which of them are the app's.
+    fn list(&self, watch: &mut Watch) {
+        let processes = processes();
+        watch.list(&processes);
+        let (root, pids) = self.program.find(&processes).unwrap_or_default();
         if root != watch.root {
             self.say(&if root == 0 { "Spotify: the Spotify app is not running on this PC".to_string() } else { format!("Spotify: the Spotify app runs on this PC ({} processes, the first is {root})", pids.len()) });
             if watch.mind.holding {
@@ -1170,15 +1300,8 @@ impl Desktop {
         }
         (watch.root, watch.pids) = (root, pids);
         if self.is_window() {
-            let processes = processes();
-            remember(&mut watch.known, &self.program.pids(), &processes);
-            if let Some(level) = watch.owed {
-                watch.spared = Some((level, Instant::now()));
-            }
-            watch.spared = watch.spared.filter(|(_, at)| at.elapsed() < SPARE_FOR);
-            if let Some((level, _)) = watch.spared {
-                spare(&watch.known, &processes, level);
-            }
+            remember(&mut watch.known, &self.program.pids(&processes), &processes);
+            watch.others = ytmusic::others(&watch.known, &processes);
         }
         let mut inner = self.inner();
         inner.open = root != 0;
@@ -1232,6 +1355,10 @@ impl Desktop {
     /// `new_song`: the picture of the song before is let go of even when this one has none yet. Gives
     /// why there is none, when there is none.
     fn read_cover(&self, session: &Session, new_song: bool) -> Option<String> {
+        // The covers of what the unseen browser plays are known from its lists.
+        if self.inner().stirred.is_some() {
+            return None;
+        }
         let read = thumbnail(session);
         let failed = read.as_ref().err().cloned();
         let cover = read.ok().map(|bytes| (format!("{COVER}{:016x}", fnv(&bytes)), Arc::new(bytes)));
@@ -1245,26 +1372,27 @@ impl Desktop {
 
     /// Notes the app's volume, then turns it down, and lets the capture run once that has taken.
     fn turn_down(&self, watch: &mut Watch) {
-        if watch.down_since.is_some() && watch.quieted_at.is_some_and(|at| at.elapsed() < QUIET_EVERY) {
+        if watch.down_since.is_some() && watch.quieted_at.is_some_and(|at| at.elapsed() < if self.calm() { CALM_EVERY } else { QUIET_EVERY }) {
             return self.take_when_safe(watch);
         }
         watch.quieted_at = Some(Instant::now());
-        let pids = watch.pids.clone();
-        let ours = |pid: u32| pids.contains(&pid);
+        let (pids, listed, strange) = (watch.pids.clone(), watch.listed.clone(), RefCell::default());
+        let ours = asked_about(&pids, &listed, &strange);
         if watch.owed.is_none() {
             // The loudest of its sessions is what the listener hears it at.
             let Some(found) = tap::levels(&ours).into_iter().max_by(|one, other| one.volume.total_cmp(&other.volume)) else {
                 // No sound session: it has not played for a while. It is caught as it starts.
                 (watch.down, watch.down_since) = (true, None);
-                return;
+                return watch.meet(strange.take());
             };
             self.owe(watch, found);
         }
         self.start_the_guard();
         let down = tap::turn_down(&ours);
         if let (Some(_), Some(level), true) = (down.filter(|down| down.was.volume > DOWN), watch.owed, self.program != Program::Spotify) {
-            kept::mend(&ytmusic::PROGRAMS, level.volume);
+            kept::mend_all(level.volume);
         }
+        watch.meet(strange.take());
         self.turned_down(watch, down);
     }
 
@@ -1307,10 +1435,10 @@ impl Desktop {
     /// volume the app last had. For one round it is watched for closely, so that it is turned down within
     /// a millisecond or two of appearing; here the volume is noted just after, not before.
     fn catch(&self, watch: &mut Watch) {
-        let pids = watch.pids.clone();
-        let ours = |pid: u32| pids.contains(&pid);
+        let (pids, listed, strange) = (watch.pids.clone(), watch.listed.clone(), RefCell::default());
+        let ours = asked_about(&pids, &listed, &strange);
         let until = Instant::now() + TICK;
-        while Instant::now() < until {
+        while Instant::now() < until && strange.borrow().is_empty() {
             if let Some(down) = tap::turn_down(&ours) {
                 if watch.owed.is_none() {
                     self.owe(watch, down.was);
@@ -1320,6 +1448,7 @@ impl Desktop {
             }
             std::thread::sleep(Duration::from_millis(1));
         }
+        watch.meet(strange.take());
     }
 
     /// The capture is given the app once it is turned down, and its sound is kept a moment after that.
@@ -1542,7 +1671,7 @@ mod tests {
         assert_eq!(window.told(line), "YouTube Music: the YouTube Music window has its volume back (100%)");
         assert_ne!(spotify.guard_said(), window.guard_said());
         // No browser keeps such a folder: it does not run, and has nothing to be turned down.
-        assert_eq!((window.find(), levels_of(&window)), (None, Vec::new()));
+        assert_eq!((window.find(&processes()), levels_of(&window)), (None, Vec::new()));
     }
 
     #[test]
@@ -1737,6 +1866,42 @@ mod tests {
         let mut known = vec![300, 999];
         remember(&mut known, &[], &all);
         assert!(known.is_empty());
+    }
+
+    #[test]
+    fn the_processes_are_listed_again_only_when_something_may_have_changed() {
+        let s = |seconds: f64| Some(Duration::from_secs_f64(seconds));
+        assert!(list_due(None, true, false, true));
+        // Open and still there: every ten seconds. Its first process went, or its window came: at once.
+        assert!(!list_due(s(9.9), true, false, true) && list_due(s(10.0), true, false, false) && list_due(s(0.1), true, true, false));
+        // Closed: every second for someone who is tuned in and may just be opening it, less often otherwise.
+        assert!(list_due(s(1.0), false, false, true) && !list_due(s(1.0), false, false, false) && list_due(s(3.0), false, false, false));
+
+        let mut watch = Watch::default();
+        let all = [process(300, 1, "explorer.exe"), process(20, 1, "spotify.exe"), process(100, 20, "spotify.exe")];
+        watch.list(&all);
+        assert_eq!((watch.listed.clone(), watch.listed_at.is_some()), (vec![20, 100, 300], true));
+        let asked = |watch: &Watch, pids: &[u32]| {
+            let strange = RefCell::default();
+            let yes = pids.iter().copied().filter(|pid| asked_about(&[20, 100], &watch.listed, &strange)(*pid)).collect::<Vec<_>>();
+            (yes, strange.take())
+        };
+        // Sound sessions of processes in the list ask for nothing; one of a process that is not in it does.
+        assert_eq!(asked(&watch, &[300, 100]), (vec![100], vec![]));
+        let (yes, strange) = asked(&watch, &[100, 120, 7]);
+        assert_eq!((yes, strange.clone()), (vec![100], vec![120, 7]));
+        watch.looked_at = Some(Instant::now());
+        watch.meet(vec![]);
+        assert!(watch.looked_at.is_some() && watch.listed_at.is_some());
+        watch.meet(strange);
+        assert!(watch.looked_at.is_none() && watch.listed_at.is_none());
+        // 120 runs since a moment ago, 7 is gone with its session still there: neither is asked after twice.
+        watch.list(&[&all[..], &[process(120, 20, "spotify.exe")]].concat());
+        assert_eq!((watch.listed.clone(), watch.gone.clone()), (vec![7, 20, 100, 120, 300], vec![7]));
+        assert_eq!(asked(&watch, &[120, 7]).1, Vec::<u32>::new());
+        watch.meet((1000..1200).collect());
+        watch.list(&all);
+        assert_eq!((watch.gone.len(), watch.listed.len()), (GONE_MOST, 3 + GONE_MOST));
     }
 
     #[test]

@@ -16,6 +16,7 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Vodka,
+    VodkaContinued,
     LarpCity,
     LarpMoreBetter,
     /// Has a larp.exe, and nothing beside it says whose.
@@ -26,7 +27,10 @@ pub enum Kind {
 }
 
 /// The engines' file names. larp.exe is shared: `kind_of_larp` tells whose it is.
-const ENGINES: [(&str, Kind); 6] = [
+/// Vodka Continued comes before VODKA: it is unpacked over an old VODKA folder, whose vodka.exe then
+/// stays behind unused.
+const ENGINES: [(&str, Kind); 7] = [
+    ("vodka-continued.exe", Kind::VodkaContinued),
     ("vodka.exe", Kind::Vodka),
     ("larp.exe", Kind::Larp),
     ("larp-znver5.exe", Kind::Larp),
@@ -36,8 +40,8 @@ const ENGINES: [(&str, Kind); 6] = [
 ];
 
 /// Programs and scripts that start an engine: they stand beside it or one folder above it.
-pub const LAUNCHERS: [&str; 7] =
-    ["vodka-launcher.exe", "larp-launcher.exe", "clancy launcher.exe", "clancy.cmd", "tequila-launcher.exe", "series-x.cmd", "series-s.cmd"];
+pub const LAUNCHERS: [&str; 8] =
+    ["vodka-continued-launcher.exe", "vodka-launcher.exe", "larp-launcher.exe", "clancy launcher.exe", "clancy.cmd", "tequila-launcher.exe", "series-x.cmd", "series-s.cmd"];
 
 /// This launcher keeps its engines in a folder of the user's profile, wherever it lies itself.
 pub const BOGDY_LAUNCHER: &str = "victory-bogdy-launcher.exe";
@@ -45,7 +49,7 @@ pub const BOGDY_LAUNCHER: &str = "victory-bogdy-launcher.exe";
 const BOGDY_VERSIONS: &str = "VIctoryBogdy\\launcher\\versions";
 
 /// For the lines that say what was looked for.
-pub const NAMES: &str = "vodka.exe, larp.exe, clancy.exe, tequila.exe, victory-amd.exe";
+pub const NAMES: &str = "vodka-continued.exe, vodka.exe, larp.exe, clancy.exe, tequila.exe, victory-amd.exe";
 
 /// The engine of a folder.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +63,7 @@ impl Engine {
     pub fn name(&self) -> &'static str {
         match self.kind {
             Kind::Vodka => "VODKA",
+            Kind::VodkaContinued => "Vodka Continued",
             Kind::LarpCity => "LarpCity",
             Kind::LarpMoreBetter => "larp-more-better",
             Kind::Larp => "A larp build",
@@ -238,7 +243,7 @@ const VICE_MODS_NOTE: &str = "vicemods/session/native-plugins.json";
 /// says where those are and there is one.
 pub fn vice_mods_loader(folder: &Path, engine: Engine) -> Option<String> {
     let (file, place) = match engine.kind {
-        Kind::Vodka | Kind::Tequila => (folder.join("launcher-config.json"), "/paths/gameDir"),
+        Kind::Vodka | Kind::VodkaContinued | Kind::Tequila => (folder.join("launcher-config.json"), "/paths/gameDir"),
         Kind::VictoryBogdy => (folder.parent()?.parent()?.join("config.json"), "/game_dir"),
         _ => return None,
     };
@@ -315,6 +320,16 @@ mod tests {
         // Two engines in one folder are one place.
         root.put("Games/tequila/vodka.exe", b"engine");
         assert_eq!(folders(&root, "Games/tequila"), ["Games/tequila"]);
+    }
+
+    #[test]
+    fn vodka_continued_over_an_old_vodka_is_vodka_continued() {
+        let root = Folder::new("continued");
+        root.put("app/vodka.exe", b"old engine");
+        let engine = || engine_in(&root.path("app")).expect("an engine");
+        assert_eq!(engine().kind, Kind::Vodka);
+        root.put("app/vodka-continued.exe", b"engine");
+        assert_eq!((engine().kind, engine().exe), (Kind::VodkaContinued, "vodka-continued.exe"));
     }
 
     #[test]

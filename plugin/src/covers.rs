@@ -181,7 +181,7 @@ impl Covers {
         // library comes, each connection left open holds a quarter of a megabyte, for good.
         let lean = ureq::Agent::config_builder().max_idle_connections(1).max_idle_connections_per_host(1).max_idle_age(Duration::from_secs(20)).input_buffer_size(16 * 1024).output_buffer_size(8 * 1024);
         let builder = if mem::cuts() { lean } else { ureq::Agent::config_builder() };
-        let agent: ureq::Agent = builder.timeout_global(Some(TIMEOUT)).tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build()).build().into();
+        let agent: ureq::Agent = builder.timeout_global(Some(TIMEOUT)).tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build()).build().into();
         while !stop.load(Ordering::SeqCst) {
             let next = self.waiting.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).pop_front();
             let Some(((url, size), user)) = next else {
@@ -264,10 +264,12 @@ impl Covers {
         if let Ok(bytes) = std::fs::read(&file) {
             return Some(bytes);
         }
-        if !url.starts_with("https://") {
-            return None;
-        }
-        let bytes = agent.get(url).call().ok()?.body_mut().with_config().limit(BYTES_MOST).read_to_vec().ok()?;
+        let fetch = |address: &str| agent.get(address).call().ok()?.body_mut().with_config().limit(BYTES_MOST).read_to_vec().ok();
+        let bytes = match crate::free::cover_at(url) {
+            Some(asked) => fetch(&crate::free::cover_in(&fetch(&asked)?)?)?,
+            None if url.starts_with("https://") => fetch(url)?,
+            None => return None,
+        };
         let _ = std::fs::write(file, &bytes);
         Some(bytes)
     }

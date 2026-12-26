@@ -242,6 +242,20 @@ fn into(browser: &mut Browser, view: &View, from_top: bool) {
 
 /// One press of the D-pad. Gives whether the highlight moved (or the kind changed).
 pub fn step(browser: &mut Browser, way: Way, library: &Library) -> bool {
+    if let Some(at) = browser.choosing {
+        // Two over two.
+        let to = match way {
+            Way::Left => at & !1,
+            Way::Right => at | 1,
+            Way::Up => at & !2,
+            Way::Down => at | 2,
+        };
+        browser.choosing = Some(to);
+        return to != at;
+    }
+    if crate::ytmusic::chosen() {
+        return step_tube(browser, way, library);
+    }
     let before = browser.place();
     let view = view(browser, library);
     let tabs_shown = browser.detail.is_none() && browser.device.is_none();
@@ -350,9 +364,127 @@ pub fn step(browser: &mut Browser, way: Way, library: &Library) -> bool {
     browser.place() != before
 }
 
+/// The same on the YouTube page (`tube_view`): the kinds stand down its left side, what plays is the bar
+/// along its foot with shuffle and repeat at its right end, and what is opened has its two buttons left of
+/// its songs.
+pub fn step_tube(browser: &mut Browser, way: Way, library: &Library) -> bool {
+    let before = browser.place();
+    let view = view(browser, library);
+    let opened = browser.detail.is_some();
+    let mut at = stop_in(browser, &view);
+    if matches!(at, Stop::Card(_) | Stop::Setting(_)) && empty(&view) {
+        to_tabs(browser);
+        at = Stop::Tab(browser.tab);
+    }
+    match (at, way) {
+        (Stop::CheckPage | Stop::Device(_), _) => {}
+        (Stop::Check, Way::Down) => into(browser, &view, true),
+        (Stop::Check, Way::Left) => to_tabs(browser),
+        (Stop::Check, _) => {}
+        (Stop::Now, Way::Up) => into(browser, &view, false),
+        (Stop::Now, Way::Right) => to_chip(browser, 0),
+        (Stop::Now, Way::Left) if !opened => to_tabs(browser),
+        (Stop::Now, _) => {}
+        (Stop::Chip(_), Way::Up) => into(browser, &view, false),
+        (Stop::Chip(0), Way::Right) => to_chip(browser, 1),
+        (Stop::Chip(0), Way::Left) => to_now(browser),
+        (Stop::Chip(_), Way::Left) => to_chip(browser, 0),
+        (Stop::Chip(_), _) => {}
+        (Stop::Tab(tab), Way::Up | Way::Down) => {
+            let kinds = browser.kinds;
+            let at = kinds.iter().position(|kind| *kind == tab).unwrap_or(0);
+            match way {
+                Way::Up => browser.tab = kinds[at.saturating_sub(1)],
+                _ if at + 1 < kinds.len() => browser.tab = kinds[at + 1],
+                _ => to_now(browser),
+            }
+        }
+        (Stop::Tab(_), Way::Right) => into(browser, &view, true),
+        (Stop::Tab(_), Way::Left) => {}
+        (Stop::Button(_) | Stop::Row(_), way) => {
+            let View::Detail(rows) = view else {
+                return false;
+            };
+            let Some(detail) = &mut browser.detail else {
+                return false;
+            };
+            match (at, way) {
+                (Stop::Button(button), Way::Left) => detail.button = Some(button.saturating_sub(1)),
+                (Stop::Button(button), Way::Right) if button + 1 < BUTTONS => detail.button = Some(button + 1),
+                (Stop::Button(_), Way::Right) if rows > 0 => (detail.button, detail.at) = (None, detail.at.min(rows - 1)),
+                (Stop::Row(_), Way::Left) => detail.button = Some(0),
+                (Stop::Row(row), Way::Up) => detail.at = row.saturating_sub(1),
+                (Stop::Row(row), Way::Down) if row + 1 < rows => detail.at = row + 1,
+                (_, Way::Down) => to_now(browser),
+                _ => {}
+            }
+            if let Some(detail) = &mut browser.detail {
+                detail.first = detail.first.clamp((detail.at + 1).saturating_sub(LIST_ROWS), detail.at);
+            }
+        }
+        (Stop::Setting(_), Way::Left) => to_tabs(browser),
+        (Stop::Setting(0), Way::Up) => check::to_chip(browser),
+        (Stop::Setting(row), Way::Up) => browser.setting = row - 1,
+        (Stop::Setting(row), Way::Down) if row + 1 < browser.settings => browser.setting = row + 1,
+        (Stop::Setting(_), Way::Down) => to_now(browser),
+        (Stop::Setting(_), Way::Right) => {}
+        (Stop::Card(on), way) => {
+            let View::Cards(lines) = &view else {
+                return false;
+            };
+            match (in_lines(lines, on, way), way) {
+                (Some(to), _) => browser.go_to(to),
+                (None, Way::Left) => to_tabs(browser),
+                (None, Way::Down) => to_now(browser),
+                _ => {}
+            }
+        }
+        (Stop::Cell(cell), way) => match (search::beside(cell, way), way) {
+            (Some(to), _) => browser.search.cell = to,
+            (None, Way::Left) => to_tabs(browser),
+            (None, Way::Down) => {
+                let first = match &view {
+                    View::Search(found) => {
+                        let lens = lens(found);
+                        (0..KINDS.len()).find(|column| lens[*column] > 0).and_then(|column| found.places().iter().position(|place| *place == (column, 0)))
+                    }
+                    _ => None,
+                };
+                match first {
+                    Some(to) => (browser.search.in_results, browser.search.at) = (true, to),
+                    None => to_now(browser),
+                }
+            }
+            _ => {}
+        },
+        (Stop::Found(column, row), way) => {
+            let View::Search(found) = &view else {
+                return false;
+            };
+            match (in_found(lens(found), (column, row), way), way) {
+                (Some(to), _) => browser.search.at = found.places().iter().position(|place| *place == to).unwrap_or(browser.search.at),
+                (None, Way::Up) => browser.search.in_results = false,
+                (None, Way::Left) => to_tabs(browser),
+                (None, Way::Down) => to_now(browser),
+                _ => {}
+            }
+        }
+    }
+    browser.place() != before
+}
+
 /// One press of the line the triggers walk, or of the buttons that take and go back. On the row of kinds
 /// (which only the D-pad comes to) the line goes on as from what is playing; elsewhere it is `browse`'s.
 pub fn press(browser: &mut Browser, key: Key, library: &Library) -> Asked {
+    if let Some(at) = browser.choosing {
+        match key {
+            Key::Take => return Asked::Choose(at),
+            Key::Previous => browser.choosing = Some(at.saturating_sub(1)),
+            Key::Next => browser.choosing = Some((at + 1).min(crate::prefs::SOURCES.len() - 1)),
+            Key::Back => _ = back(browser),
+        }
+        return Asked::Nothing;
+    }
     if let Some(asked) = check::press(browser, key) {
         return asked;
     }
@@ -363,7 +495,8 @@ pub fn press(browser: &mut Browser, key: Key, library: &Library) -> Asked {
     match key {
         Key::Previous => to_now(browser),
         Key::Next | Key::Take => {
-            step(browser, Way::Down, library);
+            // On the YouTube page the kinds are down the side: what one shows is right of it.
+            step(browser, if crate::ytmusic::chosen() { Way::Right } else { Way::Down }, library);
         }
         // The next kind, still on the row of kinds.
         Key::Back => {
@@ -377,6 +510,13 @@ pub fn press(browser: &mut Browser, key: Key, library: &Library) -> Asked {
 /// The button that goes back: out of the devices or of what is opened, from what was found to the letters,
 /// from anywhere else up to the row of kinds. True on the row of kinds: there it leaves the panel.
 pub fn back(browser: &mut Browser) -> bool {
+    if browser.choosing.is_some() {
+        // The first time there is nothing behind it: the panel closes, and asks again.
+        if !browser.first_choice {
+            browser.choosing = None;
+        }
+        return browser.first_choice;
+    }
     if check::back(browser) {
         return false;
     }
@@ -414,6 +554,42 @@ mod tests {
     use std::collections::HashSet;
 
     const WAYS: [Way; 4] = [Way::Up, Way::Down, Way::Left, Way::Right];
+
+    #[test]
+    fn the_choice_of_the_source_is_two_over_two_and_the_first_time_there_is_no_way_round_it() {
+        let library = library();
+        let mut browser = Browser::on(HOME, 8);
+        (browser.choosing, browser.first_choice) = (Some(0), true);
+        step(&mut browser, Way::Right, &library);
+        step(&mut browser, Way::Down, &library);
+        assert!(!step(&mut browser, Way::Down, &library));
+        assert_eq!(press(&mut browser, Key::Take, &library), Asked::Choose(3));
+        assert!(back(&mut browser) && browser.choosing.is_some());
+        browser.first_choice = false;
+        assert!(!back(&mut browser) && browser.choosing.is_none());
+    }
+
+    #[test]
+    fn on_the_youtube_page_the_kinds_are_down_the_side_and_what_plays_along_the_foot() {
+        let library = library();
+        let mut browser = Browser::on(HOME, 8);
+        browser.enter();
+        let mut go = |ways: &[Way]| {
+            for way in ways {
+                step_tube(&mut browser, *way, &library);
+            }
+            stop(&browser, &library)
+        };
+        assert_eq!(go(&[Way::Down]), Stop::Tab(SEARCH));
+        assert_eq!(go(&[Way::Down, Way::Right]), Stop::Card(0));
+        assert_eq!(go(&[Way::Right, Way::Left, Way::Left]), Stop::Tab(PLAYLISTS));
+        assert_eq!(go(&[Way::Down; 4]), Stop::Now);
+        assert_eq!(go(&[Way::Right, Way::Right]), Stop::Chip(1));
+        assert_eq!(go(&[Way::Right, Way::Left, Way::Left]), Stop::Now);
+        assert_eq!(go(&[Way::Left]), Stop::Tab(SETTINGS));
+        assert_eq!(go(&[Way::Right, Way::Up]), Stop::Check);
+        assert_eq!(go(&[Way::Left]), Stop::Tab(SETTINGS));
+    }
 
     #[test]
     fn a_source_with_no_library_has_what_plays_and_the_settings_and_nothing_between_them() {

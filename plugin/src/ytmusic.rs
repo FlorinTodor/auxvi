@@ -14,12 +14,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowExW, GetClassNameW, GetWindowTextLengthW, GetWindowThreadProcessId, HWND_MESSAGE, IsIconic, IsWindowVisible, PostMessageW, SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowExW, GetClassNameW, GetWindowTextLengthW, GetWindowThreadProcessId, HWND_MESSAGE, IsIconic, IsWindowVisible, PostMessageW, SW_HIDE, SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE};
 use windows::core::{BOOL, HSTRING, w};
 
 use crate::paint::{Canvas, Color};
 use crate::remote::{Needs, View};
 use crate::setup::Row;
+
+/// The listener chose this source: its sign and name stand where Spotify's would.
+pub static CHOSEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn chosen() -> bool {
+    CHOSEN.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// The station's name while this is its source.
 pub const STATION: &str = "YouTube Music";
@@ -53,9 +60,11 @@ fn browser_in(folders: &[PathBuf], there: &dyn Fn(&Path) -> bool) -> Option<Path
     BROWSERS.iter().flat_map(|browser| folders.iter().map(move |folder| folder.join(browser))).find(|file| there(file))
 }
 
-/// What the browser is started with: the page as a window without tabs, in the profile folder `profile`.
-pub fn arguments(profile: &Path) -> String {
-    format!("--app={PAGE} --user-data-dir=\"{}\" --no-first-run --no-default-browser-check", profile.display())
+/// What the browser is started with: the page as a window without tabs, in the profile folder `profile`. It draws
+/// without the graphics card: that takes half the memory (298 MB in place of 559, minimised and playing) and
+/// leaves the card's own to the game. For a page that plays songs it costs no more processor time.
+pub fn arguments(profile: &Path, page: &str) -> String {
+    format!("--app={page} --user-data-dir=\"{}\" --no-first-run --no-default-browser-check --disable-gpu", profile.display())
 }
 
 /// Whether a program that names itself `id` to Windows' media controls is our window. A browser puts the
@@ -131,12 +140,102 @@ fn windows_of(pid: u32) -> Vec<HWND> {
 
 /// Whether process `pid` has a window, minimised or not.
 pub fn has_window(pid: u32) -> bool {
-    !windows_of(pid).is_empty()
+    crate::tube::is_ours(pid) || !windows_of(pid).is_empty()
+}
+
+/// Takes every window of process `pid` off the screen and the taskbar.
+pub fn hide(pid: u32) {
+    unsafe extern "system" fn each(window: HWND, pid: LPARAM) -> BOOL {
+        unsafe {
+            let mut of = 0u32;
+            GetWindowThreadProcessId(window, Some(&raw mut of));
+            if of == pid.0 as u32 && IsWindowVisible(window).as_bool() {
+                let _ = ShowWindow(window, SW_HIDE);
+            }
+        }
+        true.into()
+    }
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(pid as isize));
+    }
+}
+
+/// Who is in front as the unseen player comes up. Its browser takes the front for its window, and a game that is
+/// not in front hears no keyboard: that is not let happen, and where it did, whoever had the front has it again.
+pub struct Front(isize);
+
+impl Front {
+    /// Until `free` no program's own window may take the front (the listener's clicks and Alt+Tab still do). Windows
+    /// does this for the one that is in front only: the game, as a rule.
+    pub fn hold() -> Front {
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, LSFW_LOCK, LockSetForegroundWindow};
+        unsafe {
+            let _ = LockSetForegroundWindow(LSFW_LOCK);
+            Front(GetForegroundWindow().0 as isize)
+        }
+    }
+
+    pub fn free(&self) {
+        use windows::Win32::UI::WindowsAndMessaging::{LSFW_UNLOCK, LockSetForegroundWindow};
+        unsafe {
+            let _ = LockSetForegroundWindow(LSFW_UNLOCK);
+        }
+    }
+
+    /// Gives it back when process `pid` has it. False when there was nothing to do.
+    pub fn back(&self, pid: u32) -> bool {
+        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindow};
+        unsafe {
+            let (front, before) = (GetForegroundWindow(), HWND(self.0 as *mut core::ffi::c_void));
+            let mut of = 0u32;
+            let thread = GetWindowThreadProcessId(front, Some(&raw mut of));
+            if of != pid || front == before || !IsWindow(Some(before)).as_bool() {
+                return false;
+            }
+            // Only the one in front may pass it on: this thread shares its input for that moment.
+            let ours = GetCurrentThreadId();
+            let joined = AttachThreadInput(ours, thread, true).as_bool();
+            let _ = SetForegroundWindow(before);
+            if joined {
+                let _ = AttachThreadInput(ours, thread, false);
+            }
+            true
+        }
+    }
+}
+
+/// The hidden windows of process `pid` come up far off the screen, with no button on the taskbar and without
+/// taking the front: a page whose window is hidden does not begin to play.
+pub fn aside(pid: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetClassNameW, GetWindowLongPtrW, GetWindowTextLengthW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+    unsafe extern "system" fn each(window: HWND, pid: LPARAM) -> BOOL {
+        unsafe {
+            let (mut of, mut class) = (0u32, [0u16; 40]);
+            GetWindowThreadProcessId(window, Some(&raw mut of));
+            let long = GetClassNameW(window, &mut class) as usize;
+            if of == pid.0 as u32 && String::from_utf16_lossy(&class[..long]) == "Chrome_WidgetWin_1" && GetWindowTextLengthW(window) > 0 {
+                let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+                SetWindowLongPtrW(window, GWL_EXSTYLE, style & !(WS_EX_APPWINDOW.0 as isize) | (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as isize);
+                let _ = SetWindowPos(window, None, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+            }
+        }
+        true.into()
+    }
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(pid as isize));
+    }
 }
 
 /// Brings the window to the front, or opens it: at the listener's press, never by itself. Gives what was
 /// done, for the log.
 pub fn show(profile: &Path) -> Result<String, String> {
+    show_page(profile, PAGE)
+}
+
+/// The same with another page for a window that is not open yet.
+pub fn show_page(profile: &Path, page: &str) -> Result<String, String> {
     if let Some(window) = first_process(profile).and_then(|pid| windows_of(pid).first().copied()) {
         unsafe {
             if IsIconic(window).as_bool() {
@@ -146,16 +245,16 @@ pub fn show(profile: &Path) -> Result<String, String> {
             return Ok(format!("brought to the front{}", if front { "" } else { " (Windows only lit its button on the taskbar)" }));
         }
     }
-    open(profile, 1)
+    open(profile, page, 1)
 }
 
 /// Opens the window, coming up as `show` says (as Windows counts that: 1 as usual, 7 minimised and without
 /// taking the front). The browser it is opened with is the first there is of `BROWSERS`.
-pub fn open(profile: &Path, show: i32) -> Result<String, String> {
+pub fn open(profile: &Path, page: &str, show: i32) -> Result<String, String> {
     let browser = browser().ok_or("neither Microsoft Edge nor Google Chrome is on this PC")?;
     std::fs::create_dir_all(profile).map_err(|error| format!("its folder {} could not be made: {error}", profile.display()))?;
     // Outside the game's job where the game is in one: it is the listener's window, and stays when the game goes.
-    let how = crate::desktop::start_outside(&browser.display().to_string(), &arguments(profile), 0, show).map_err(|error| format!("{} did not start: {error}", browser.display()))?;
+    let how = crate::desktop::start_outside(&browser.display().to_string(), &arguments(profile, page), 0, show).map_err(|error| format!("{} did not start: {error}", browser.display()))?;
     Ok(format!("opened with {}, {how}", browser.display()))
 }
 
@@ -167,15 +266,15 @@ pub fn close(profile: &Path) -> usize {
 }
 
 /// The two first rows of the Settings page while this is the source, in the place of the account's.
-pub fn rows(open: bool, take: &str) -> [Row; 2] {
-    let window = if open {
-        ("Open", format!("Its sound goes to the car radio while you listen. {take} brings it to the front: pick your music there."))
+pub fn rows(signed_in: bool, take: &str) -> [Row; 2] {
+    let account = if signed_in {
+        ("Signed in", format!("Your own playlists, albums and liked songs are shown. {take} opens the window to sign in again."))
     } else {
-        ("Not open", format!("{take} opens it in a browser window of its own. Sign in there or not, and play something."))
+        ("Not signed in", format!("You can play everything without. For your own playlists: {take} opens a window to sign in, once."))
     };
     [
-        Row { title: "YouTube Music window", state: window.0.to_string(), about: window.1, good: open },
-        Row { title: "Library", state: "In its window".to_string(), about: "YouTube Music gives other programs no library: songs, playlists and search are in its window.".to_string(), good: true },
+        Row { title: "YouTube Music account", state: account.0.to_string(), about: account.1, good: true },
+        Row { title: "YouTube Music player", state: "Ready".to_string(), about: format!("Runs unseen while a song plays. Playlists has a card that adds one by its link; hold {take} on one you added to remove it."), good: true },
     ]
 }
 
@@ -193,19 +292,15 @@ pub fn view() -> Arc<View> {
 }
 
 const INK: Color = [22, 20, 34, 255];
-const FACE: Color = [255, 176, 120, 255];
 
 /// The source's own sign, nobody's logo: a window with three level bars in it.
 pub fn draw_sign(canvas: &mut Canvas, x: f32, y: f32, size: f32) {
-    let area = |left: f32, top: f32, wide: f32, tall: f32| [(x + size * left).round() as i32, (y + size * top).round() as i32, (size * wide).round() as i32, (size * tall).round() as i32];
-    canvas.round(area(0.02, 0.1, 0.96, 0.8), size * 0.1, FACE);
-    canvas.round(area(0.07, 0.27, 0.86, 0.58), size * 0.06, INK);
-    for at in [0.09, 0.17, 0.25] {
-        canvas.circle(x + size * at, y + size * 0.185, size * 0.026, INK);
-    }
-    for (left, tall) in [(0.28, 0.22), (0.445, 0.4), (0.61, 0.14)] {
-        canvas.round(area(left, 0.56 - tall / 2.0, 0.11, tall), size * 0.055, FACE);
-    }
+    let (cx, cy) = (x + size / 2.0, y + size / 2.0);
+    canvas.circle(cx, cy, size * 0.49, [255, 0, 51, 255]);
+    canvas.circle(cx, cy, size * 0.29, [255, 255, 255, 255]);
+    canvas.circle(cx, cy, size * 0.25, [255, 0, 51, 255]);
+    let side = size * 0.24;
+    canvas.play_sign(cx - side * 0.38, cy - side / 2.0, side, [255, 255, 255, 255]);
 }
 
 /// The station's tile on the radio menu while this is the source, as a PNG.
@@ -277,25 +372,23 @@ mod tests {
         assert_eq!(browser_in(&folders, &|_| true), Some(edge));
         assert_eq!(browser_in(&folders, &|file| file == chrome), Some(chrome.clone()));
         assert_eq!(browser_in(&folders, &|_| false), None);
-        let line = arguments(Path::new(r"D:\My Games\plugins\radio\ytmusic"));
-        assert!(line.starts_with("--app=https://music.youtube.com ") && line.contains(r#"--user-data-dir="D:\My Games\plugins\radio\ytmusic""#) && line.contains("--no-first-run"), "{line}");
+        let line = arguments(Path::new(r"D:\My Games\plugins\radio\ytmusic"), PAGE);
+        assert!(line.starts_with("--app=https://music.youtube.com ") && line.contains(r#"--user-data-dir="D:\My Games\plugins\radio\ytmusic""#) && line.contains("--no-first-run") && line.contains("--disable-gpu"), "{line}");
     }
 
     #[test]
-    fn the_rows_name_the_button_and_say_that_there_is_no_library() {
-        let [window, library] = rows(false, "A");
-        assert_eq!((window.state.as_str(), window.good), ("Not open", false));
-        assert!(window.about.starts_with("A opens it"));
-        assert!(library.about.contains("no library"));
-        assert!(rows(true, "Enter")[0].good && rows(true, "Enter")[0].about.contains("Enter brings it to the front"));
+    fn the_rows_say_that_it_plays_without_an_account_and_name_the_button() {
+        let [account, player] = rows(false, "A");
+        assert_eq!((account.state.as_str(), account.good, player.good), ("Not signed in", true, true));
+        assert!(account.about.contains("A opens a window") && rows(true, "Enter")[0].about.contains("Enter opens"));
     }
 
     #[test]
     fn the_tile_is_a_picture_of_the_size_the_game_wants() {
         let image = image::load_from_memory(&tile().expect("a tile")).expect("a picture").into_rgba8();
         assert_eq!(image.dimensions(), (crate::logo::SIZE, crate::logo::SIZE));
-        // Dark ground at the corner, the window's face at its head.
+        // Dark ground at the corner, the red of the sign beside its middle.
         assert_eq!(image.get_pixel(3, 3).0, INK);
-        assert_eq!(image.get_pixel(128, 72).0, FACE);
+        assert_eq!(image.get_pixel(128, 56).0, [255, 0, 51, 255]);
     }
 }

@@ -23,8 +23,9 @@ Before you install anything, show the person this and go on only when they say y
 
 > AuxVI is an unofficial mod with no warranty. It is not made or approved by Spotify,
 > Rockstar Games or Take-Two, and its authors are not liable for anything that comes of using it. Using
-> it may break Spotify's terms and the game's licence agreement, and Spotify could revoke your key or
-> act on your account. It is your decision and your responsibility. The full text is in DISCLAIMER.md.
+> it may break Spotify's or YouTube's terms and the game's licence agreement, and Spotify could revoke your key or
+> act on your account. It updates itself from its GitHub releases unless you switch that off in its
+> Settings. It is your decision and your responsibility. The full text is in DISCLAIMER.md.
 
 ## Install from the release
 
@@ -44,17 +45,20 @@ said yes. Its exit code is 0 when all is well. If it will not run, do the steps 
    before unpacking anything, and install it as the README inside the bundle says. Keep a copy of any
    `xinput1_4.dll` that was there before.
 2. **The mod.** Ask `https://api.github.com/repos/MenfaMAN/auxvi/releases/latest` for the newest release.
-   Download its one asset (`auxvi-<version>.zip`) and check the file's SHA-256 against
+   Download its asset `auxvi-<version>.zip` and check the file's SHA-256 against
    the asset's `digest` in that answer. Unpack it into the engine's folder, so that the
    plugin lies at `plugins\spotify_radio.asi` and its texts in `plugins\spotify_radio\`. The zip
-   holds no settings: unpacking a newer one over an older one is the update.
+   holds no settings: unpacking a newer one over an older one is the update by hand. From 0.9.0 on
+   the plugin does it by itself for the next start (`updates = no` in `plugins\spotify_radio.ini`, or
+   **Automatic updates** in its Settings, switches that off). A build from the source never does.
 3. **Two settings.** In `vise.ini`, under `[vise]`, have `enable_overlay = false` and
    `frame_gen_compat = safe` (keep a copy of the file as it was). With the loader's overlay on, the
    game's frame generation goes off; the mod needs no overlay.
 4. **Check.** `plugins\spotify_radio.asi` is there and is the size the zip said; no game was
-   started by you. Tell the person it works at once with the Spotify app open on the PC (what the app
-   plays is on the car's Spotify station); "Connecting Spotify" below is for their library inside the
-   game.
+   started by you. Tell the person: in a car, hold the radio button, go to the Spotify tile, push the
+   right stick down and choose where the music comes from. YouTube Free works at once, Spotify Free after
+   one sign-in in the window that opens; "Connecting Spotify" below is for Spotify Premium and their
+   library inside the game.
 
 To remove it: delete `plugins\spotify_radio.asi`, `plugins\spotify_radio.ini` and the folder
 `plugins\spotify_radio` (ask first whether their settings and login in that folder should go too).
@@ -83,7 +87,8 @@ repeat.
 
 Tell them, in these words or your own:
 
-1. Start the game, get in a car, hold the radio button (D-pad Left) and go to the Spotify tile.
+1. Start the game, get in a car, hold the radio button (D-pad Left), go to the Spotify tile and choose
+   *Spotify Premium* when the panel asks where the music comes from.
 2. The panel under the radio bar opens on **Settings**. Its first two rows, *Spotify player* and
    *Spotify library*, each have one button (`X` on the pad, `P` on the keyboard). Every press does the
    next step and says what to do: it opens the right web page, takes the key they copied there,

@@ -21,6 +21,13 @@ installation being damaged, banned or lost; crashes; lost data; and claims by th
 
 There is no support and no promise that it works, keeps working, or will be updated.
 
+## It updates itself
+
+Unless you switch it off, the mod asks GitHub once per launch for its newest release, downloads it and puts it
+in the place of the installed one for the next start of the game. What it replaced is kept beside it. This
+disclaimer holds for every version that comes that way. The switch is **Automatic updates** in the panel's Settings, or
+`updates = no` in the settings file. A copy installed by Vice Mods VI, or built from the source, does not do this.
+
 ## What you are responsible for
 
 You decide to install and use the mod, and you alone answer for that decision:
@@ -30,11 +37,16 @@ You decide to install and use the mod, and you alone answer for that decision:
   audio into another program or building a player like this one. Using the mod may break those terms,
   and Spotify may revoke your key or app or act on your account. Read their terms and decide for
   yourself.
-- **YouTube Music, if you choose it.** The mod opens YouTube Music's own page in a browser window on your
-  PC and passes what it plays on to the game's radio on the same PC. YouTube's Terms of Service allow
-  personal, non-commercial listening and do not name this; moving the sound into a game may break them.
-  The account you sign in with, if you do, is your own risk. The mod uses no YouTube API, sees no login,
-  downloads and saves nothing, and leaves the ads as they are.
+- **Spotify Free, if you choose it.** The mod runs Spotify's own player for web pages in a hidden browser on
+  your PC and passes its sound on to the game's radio. Spotify's terms do not allow that, and Spotify may act
+  on the account you sign in with. The ads are left as they are.
+- **YouTube, if you choose it.** The mod runs YouTube's own player for web pages in a hidden browser on your PC
+  and passes its sound on to the game's radio, and it reads YouTube Music's lists the way that service's own
+  page does. YouTube's terms do not allow a player in the background, or its sound apart from its picture.
+  YouTube may stop this from working, and the account you sign in with, if you do, is your own risk. The
+  mod downloads and saves no music and leaves the ads as they are.
+- **Your sign-in.** You sign in on Spotify's or YouTube's own page. The mod does not see your password; the
+  browser keeps the login in a folder on your PC.
 - **Streaming and recording.** Showing gameplay with music on to others is your own matter with the
   services and the owners of the music.
 - **Your game.** The game is not part of this project, is not provided or linked here, and nothing in

@@ -35,6 +35,8 @@ pub mod subtitles;
 pub mod tap;
 pub mod webapi;
 pub mod ytmusic;
+pub mod tube;
+pub mod free;
 // What the panel shows of the player itself: shuffle and repeat, the queue, the devices.
 pub mod devices;
 pub mod modes;
@@ -60,6 +62,9 @@ mod config;
 mod folder;
 mod guard;
 pub mod hold;
+pub mod limit;
+#[cfg(feature = "robot")]
+mod robot;
 pub mod kept;
 mod keys;
 #[allow(dead_code)]
@@ -74,4 +79,6 @@ pub mod viseplugin;
 // How much memory the plugin holds, and letting go of what is not on the screen.
 pub mod mem;
 mod rest;
+// A newer release put in the place of this one, for the next start of the game.
+pub mod update;
 

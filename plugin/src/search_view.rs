@@ -79,10 +79,10 @@ pub(super) fn paint(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, browser
     if found.is_empty() {
         let (what, how) = match state {
             State::NotConnected => ("Search needs your library", "Connect it in Settings, then all of Spotify can be searched from here.".to_string()),
-            State::Idle => ("Search Spotify", "Pick letters above: songs, albums, playlists and podcasts appear here as you type.".to_string()),
+            State::Idle => ("Search for music", "Pick letters above: songs, albums, playlists and podcasts appear here as you type.".to_string()),
             State::Looking => ("Searching...", String::new()),
-            State::Failed(_) => ("Spotify did not answer", "Change the words to ask again.".to_string()),
-            State::Done => ("Nothing found", format!("Spotify has nothing for \"{}\".", search.text.trim())),
+            State::Failed(_) => ("No answer", "Change the words to ask again.".to_string()),
+            State::Done => ("Nothing found", format!("There is nothing for \"{}\".", search.text.trim())),
         };
         canvas.text_mid(fonts, Face::Bold, 30.0, middle, (HEADS_TOP + 130) as f32, WHITE, what);
         canvas.text_mid(fonts, Face::Regular, 19.0, middle, (HEADS_TOP + 168) as f32, GREY, &how);

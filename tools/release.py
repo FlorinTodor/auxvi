@@ -25,7 +25,8 @@ WHAT YOU NEED
     other build.
   - The VISE loader already in the folder of the runner's engine program: runner bundle 0.9.5
     (https://github.com/letilav0/VISE/releases), unpacked as its own README says.
-  - The Spotify app for Windows. For your library inside the game also Spotify Premium.
+  - For your whole Spotify library: Spotify Premium. Without it: a free Spotify account, or YouTube with no
+    account. Those two use Microsoft Edge (part of Windows) or Google Chrome.
 
 INSTALL
   1. Close the game.
@@ -35,11 +36,11 @@ INSTALL
          enable_overlay = false
          frame_gen_compat = safe
      The mod draws through the game itself and needs no overlay.
-  4. Open the Spotify app on this PC. Start the game, get in a car, hold the radio button and go to the
-     Spotify tile: what the app plays comes out of the car radio (the app is turned down on your
-     speakers for as long as you listen there).
+  4. Start the game, get in a car, hold the radio button and go to the Spotify tile. Push the right stick down
+     and choose where your music comes from. YouTube Free plays at once; Spotify Free opens a window to sign
+     in, once. The first song takes up to half a minute to start.
      On foot, with the game's headphones or earbuds on, D-pad Left opens the same radio menu.
-  5. For your playlists, albums and podcasts inside the game: go to Settings in the panel under the
+  5. For Spotify Premium, with your playlists, albums and podcasts inside the game: go to Settings in the panel under the
      radio menu. Its first two rows lead you through connecting your account, one press at a time
      (Spotify's own player and a key for it, then a login for your library).
 
@@ -47,12 +48,15 @@ A first look without an account: start the game once, close it, set  demo = yes 
 plugins\\{name}.ini, and start it again.
 
 WHICH FOLDER
-  Beside the engine program, not the launcher: VODKA the app folder (vodka.exe), LarpCity Larp\\bin
-  (larp.exe), larp-more-better and Clancy the bin folder (larp.exe, clancy.exe), Tequila its own folder
+  Beside the engine program, not the launcher: VODKA the app folder (vodka.exe), Vodka Continued
+  its own folder (vodka-continued.exe), LarpCity Larp\\bin (larp.exe), larp-more-better and Clancy the bin folder (larp.exe, clancy.exe), Tequila its own folder
   (tequila.exe), victory-bogdy the folder of the version its launcher starts (victory-amd.exe).
   AuxVI-Setup.exe from the release page finds it by itself. The README says what was seen on each.
 
-UPDATE     Unpack the new zip over the old one. Your settings are kept: the zip holds no settings file.
+UPDATE     AuxVI does it by itself: once per launch it asks GitHub for a newer release and puts it in place
+           for the next start. Off: Automatic updates in the panel's Settings, or  updates = no  in
+           plugins\\{name}.ini. By hand: unpack the new zip over the old one. Your settings are kept
+           either way: the zip holds no settings file.
 REMOVE     Delete plugins\\{name}.asi, plugins\\{name}.ini and the folder plugins\\{name}.
 
 Single player only. Controls, subtitles for podcasts and everything else: the README at the address above.
@@ -63,7 +67,8 @@ Its source, as built for this file: https://github.com/{repo}/tree/{tag}
 
 
 def running():
-    return "vodka.exe" in subprocess.run(["tasklist", "/FI", "IMAGENAME eq vodka.exe", "/NH"], capture_output=True, text=True).stdout
+    there = subprocess.run(["tasklist", "/NH", "/FO", "CSV"], capture_output=True, text=True).stdout.lower()
+    return any(f'"{name}"' in there for name in ("vodka-continued.exe", "vodka.exe", "larp.exe", "victory-amd.exe"))
 
 
 def personal(data):
@@ -97,6 +102,8 @@ def main():
     target = HERE / "target" / "dist"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags))
     env.pop("RUSTFLAGS", None)
+    # Only a build made here looks for newer releases and puts them in its own place (plugin/src/update.rs).
+    env["AUXVI_RELEASE_OF"] = REPO
     built = subprocess.run(["cargo", "build", "--release", "--lib", "--locked"], cwd=HERE / "plugin", env=env)
     plugin = target / "release" / f"{NAME}.dll"
     if built.returncode != 0 or not plugin.is_file():
@@ -104,6 +111,10 @@ def main():
     data = plugin.read_bytes()
     if personal(data):
         sys.exit(f"{plugin} still holds this PC's user name or home folder: nothing was packed")
+    # An installed AuxVI looks for the first in the next one before it takes it, and asks for releases where the second says.
+    for mark in (f"AuxVI plugin version {version};", REPO):
+        if mark.encode() not in data:
+            sys.exit(f"{plugin} does not hold \"{mark}\": no installed AuxVI could update to it, or it from there. Nothing was packed")
     files = {
         f"plugins/{NAME}.asi": data,
         f"plugins/{NAME}/LICENSE.txt": (HERE / "plugin" / "LICENSE").read_bytes(),

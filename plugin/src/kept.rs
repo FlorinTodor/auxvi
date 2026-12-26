@@ -12,7 +12,11 @@
 use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE, REG_BINARY, REG_SAM_FLAGS, REG_VALUE_TYPE, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW};
 use windows::core::{HSTRING, PWSTR, w};
 
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use crate::tap::DOWN;
+use crate::ytmusic::PROGRAMS;
 
 const STORE: &str = r"Software\Microsoft\Internet Explorer\LowRegistry\Audio\PolicyConfig\PropertyStore";
 /// Under each program and output: the volumes; and the name of the one the mixer shows.
@@ -21,6 +25,12 @@ const MASTER: windows::core::PCWSTR = w!("3");
 /// A kept number begins with what kind it is (a `VT_R4`), and has its value at byte 8.
 const KIND: u8 = 4;
 const AT: usize = 8;
+
+/// All that Windows keeps is gone through again after this, for the browsers' entries among it: on a PC with
+/// thousands of them that takes 0.13 s of processor time. In between only those found are looked at.
+const WALK_EVERY: Duration = Duration::from_secs(30);
+/// The browsers' entries by name, and when they were looked for.
+static FOUND: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
 
 struct Key(HKEY);
 
@@ -78,32 +88,48 @@ fn mended(value: &[u8], volume: f32) -> Option<Vec<u8>> {
     })
 }
 
-/// Puts what Windows keeps for `programs` back to `volume`, on every output, where it is as low as we turn
-/// a program down. Gives how many were.
-pub fn mend(programs: &[&str], volume: f32) -> usize {
+/// The names of the entries that are the browsers', out of all in `store`.
+fn walk(store: &Key) -> Vec<String> {
+    let theirs = |name: &String| {
+        let Some(kept) = Key::open(store.0, name, KEY_READ) else {
+            return false;
+        };
+        let of = kept.value(windows::core::PCWSTR::null()).map(|(_, bytes)| String::from_utf16_lossy(&bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect::<Vec<_>>())).unwrap_or_default();
+        is_of(&of, &PROGRAMS)
+    };
+    store.names().into_iter().filter(theirs).collect()
+}
+
+/// Puts what Windows keeps for the browsers back to `volume`, on every output, where it is as low as we turn a
+/// program down. Gives how many entries were. An entry made in the last half minute may not be known yet: where
+/// that matters, `mend_all` it is.
+pub fn mend(volume: f32) -> usize {
     let Some(store) = Key::open(HKEY_CURRENT_USER, STORE, KEY_READ) else {
         return 0;
     };
-    let mut count = 0;
-    for name in store.names() {
-        let Some(kept) = Key::open(store.0, &name, KEY_READ) else {
-            continue;
-        };
-        let of = kept.value(windows::core::PCWSTR::null()).map(|(_, bytes)| String::from_utf16_lossy(&bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect::<Vec<_>>())).unwrap_or_default();
-        if !is_of(&of, programs) {
-            continue;
-        }
-        let Some(volumes) = Key::open(kept.0, VOLUMES, KEY_QUERY_VALUE | KEY_SET_VALUE) else {
-            continue;
-        };
-        if let Some((kind, value)) = volumes.value(MASTER)
-            && let Some(value) = mended(&value, volume)
-            && unsafe { RegSetValueExW(volumes.0, MASTER, None, kind, Some(&value)).is_ok() }
-        {
-            count += 1;
-        }
+    let mut found = FOUND.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if found.as_ref().is_none_or(|(at, _)| at.elapsed() >= WALK_EVERY) {
+        *found = Some((Instant::now(), walk(&store)));
     }
-    count
+    let low = |name: &&String| {
+        let Some(volumes) = Key::open(store.0, &format!("{name}\\{VOLUMES}"), KEY_QUERY_VALUE | KEY_SET_VALUE) else {
+            return false;
+        };
+        volumes.value(MASTER).is_some_and(|(kind, value)| mended(&value, volume).is_some_and(|value| unsafe { RegSetValueExW(volumes.0, MASTER, None, kind, Some(&value)).is_ok() }))
+    };
+    found.iter().flat_map(|(_, names)| names).filter(low).count()
+}
+
+/// The same with all that Windows keeps gone through first: after the window was turned down, and when its
+/// volume is given back, which has to leave nothing low behind.
+pub fn mend_all(volume: f32) -> usize {
+    *FOUND.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    mend(volume)
+}
+
+/// How many entries Windows keeps, and how many of them are the browsers'. Changes nothing.
+pub fn count() -> (usize, usize) {
+    Key::open(HKEY_CURRENT_USER, STORE, KEY_READ).map_or((0, 0), |store| (store.names().len(), walk(&store).len()))
 }
 
 #[cfg(test)]

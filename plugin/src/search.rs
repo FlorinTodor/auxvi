@@ -325,7 +325,8 @@ impl Search {
     /// What was found before stays in view until the next answer has come.
     pub fn found(&self, library: &Library) -> (Arc<Found>, State) {
         let demo = DEMO.load(Ordering::Relaxed);
-        let api = library.api();
+        let (api, tube) = (library.api(), library.tube().cloned());
+        let demo = demo || tube.is_some();
         let words = self.words();
         if words.chars().count() < SHORTEST {
             return (Arc::default(), if api.is_none() && !demo { State::NotConnected } else { State::Idle });
@@ -339,6 +340,7 @@ impl Search {
             // Never on the game's own thread: Spotify takes its time.
             let asked = std::thread::Builder::new().name("spotify search".into()).spawn(move || {
                 let result = match &api {
+                    _ if tube.is_some() => tube.as_ref().map_or_else(|| Ok(Found::default()), |tube| tube.search(&asked_for)),
                     Some(api) => ask(api, &asked_for),
                     None => Ok(in_lists(&crate::demo::lists(), &asked_for)),
                 };

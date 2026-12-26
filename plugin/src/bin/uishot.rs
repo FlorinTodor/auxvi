@@ -67,7 +67,7 @@ fn main() {
     let mut screen = Screen::new(covers.clone()).expect("a font");
     let mut prefs = Prefs::first(true, 3.0);
     // The settings as someone sees them who has everything connected, and as on the first day.
-    let account = |player: Player, login: Login, take: &str| [setup::player_row(&player, take, "GTA VI car radio", r"D:\Games\Radio\soloist\bin"), setup::library_row(&login, take)];
+    let account = |player: Player, login: Login, take: &str| [setup::premium_row(&player, &login, None, take, "GTA VI car radio")];
     let connected = screen::lines(&account(Player::Ready, Login::Connected(if demo { "you".into() } else { "the listener".into() }), "X"), &prefs);
     let mut browser = Browser::on(0, connected.len());
     browser.rest(&library);
@@ -146,7 +146,7 @@ fn main() {
     if lite {
         let pad = Hints::pad();
         let keyboard = Hints::keyboard("P".into(), ["PgUp".into(), "PgDn".into()], ["[".into(), "]".into()]);
-        let rows = |open: bool, take: &str| screen::lines(&[setup::app_row(&Player::Missing, open, take), setup::library_row(&Login::NoClient, take)], &prefs);
+        let rows = |open: bool, take: &str| screen::lines(&[setup::premium_row(&Player::Missing, &Login::NoClient, Some(open), take, "GTA VI car radio")], &prefs);
         let mut playing = Now { album: "Currents".into(), app: App::Open, ..spotify_radio::demo::first() };
         if args.get(5).is_some_and(|word| word == "real") {
             // The app is only read: it is not turned down, started or paused for this.
@@ -470,7 +470,7 @@ fn main() {
                 Asked::Shuffle => playing.shuffle = !playing.shuffle,
                 Asked::Pause => playing.paused = !playing.paused,
                 Asked::Setting(row) => drop(row.checked_sub(2).and_then(|row| prefs.step(row))),
-                Asked::Nothing | Asked::Chip(_) | Asked::Device(_) => {}
+                Asked::Nothing | Asked::Chip(_) | Asked::Device(_) | Asked::Add | Asked::Choose(_) => {}
             }
             let lines = screen::lines(&account(Player::Ready, Login::Connected("you".into()), "X"), &prefs);
             let sprites = settle(&mut screen, &|screen| screen.panel(&browser, &library, &playing, &pad, &lines, Look::of(&prefs)));

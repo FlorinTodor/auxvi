@@ -30,6 +30,8 @@ pub const SEARCH: usize = 5;
 pub const ORDER: [usize; TABS.len()] = [HOME, SEARCH, PLAYLISTS, PODCASTS, ALBUMS, SETTINGS];
 /// Those of a source that has no library to browse (the YouTube Music window): what plays, and the settings.
 pub const NO_LIBRARY: [usize; 2] = [HOME, SETTINGS];
+/// Those of Spotify without Premium: there is no login to search or to list a library with.
+pub const FREE: [usize; 3] = [HOME, PLAYLISTS, SETTINGS];
 
 /// A part of Home: the tiles at its top (they have no title), or a titled row of covers.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +48,25 @@ pub fn home(library: &Library) -> Vec<Shelf> {
     let recent = library.recent().rows.clone();
     let mut playlists: Vec<Entry> = library.liked_songs().map(liked).into_iter().chain(library.get(&Source::Playlists).rows.iter().cloned()).collect();
     let mut shelves = Vec::new();
+    if library.free().is_some() {
+        let mut cards = vec![crate::free::add_card()];
+        cards.append(&mut playlists);
+        for (title, cards) in ["Your playlists", "More playlists", "Even more playlists"].into_iter().zip(cards.chunks(SHELF)) {
+            shelves.push(Shelf { title, cards: cards.to_vec() });
+        }
+        return shelves;
+    }
+    // The YouTube page has titled shelves only, as that service's own Home.
+    if crate::ytmusic::chosen() {
+        let public = library.tube().is_none_or(|tube| !tube.signed_in());
+        let more = playlists.split_off(SHELF.min(playlists.len())).into_iter().take(SHELF).collect();
+        let titles = if public { ["Playlists for you", "New albums", "Podcasts", "More playlists"] } else { ["Your playlists", "Your albums", "Your podcasts", "More of your playlists"] };
+        let recent = recent.iter().take(SHELF).cloned().collect();
+        shelves.push(Shelf { title: "Listen again", cards: recent });
+        shelves.extend(titles.into_iter().zip([playlists, first(&Source::Albums), first(&Source::Shows), more]).map(|(title, cards)| Shelf { title, cards }));
+        shelves.retain(|shelf: &Shelf| !shelf.cards.is_empty());
+        return shelves;
+    }
     if recent.is_empty() {
         let rest = playlists.split_off(tiles.min(playlists.len()));
         shelves.push(Shelf { title: "", cards: std::mem::replace(&mut playlists, rest) });
@@ -54,7 +75,10 @@ pub fn home(library: &Library) -> Vec<Shelf> {
         shelves.push(Shelf { title: "Recently played", cards: recent.iter().skip(tiles).take(SHELF).cloned().collect() });
     }
     playlists.truncate(SHELF);
-    shelves.extend([Shelf { title: "Your playlists", cards: playlists }, Shelf { title: "Your shows", cards: first(&Source::Shows) }, Shelf { title: "Your albums", cards: first(&Source::Albums) }]);
+    // Without a login YouTube Music shows what it shows everybody: nothing of that is the listener's.
+    let public = library.tube().is_some_and(|tube| !tube.signed_in());
+    let titles = if public { ["Playlists", "Podcasts", "New albums"] } else { ["Your playlists", "Your shows", "Your albums"] };
+    shelves.extend([Shelf { title: titles[0], cards: playlists }, Shelf { title: titles[1], cards: first(&Source::Shows) }, Shelf { title: titles[2], cards: first(&Source::Albums) }]);
     shelves.retain(|shelf| !shelf.cards.is_empty());
     shelves
 }
@@ -132,9 +156,16 @@ pub enum Asked {
     Chip(usize),
     /// The device with this number was taken on the devices' page.
     Device(usize),
+    /// The playlist whose link was copied is to be added.
+    Add,
+    /// The music is to come from this one of `prefs::SOURCES`.
+    Choose(usize),
 }
 
 pub struct Browser {
+    /// The choice of the source is open, on this one; and whether nothing was ever chosen.
+    pub choosing: Option<usize>,
+    pub first_choice: bool,
     pub tab: usize,
     /// On what is playing, not in the library.
     pub on_now: bool,
@@ -163,6 +194,7 @@ pub struct Browser {
 /// Where the listener is in the panel, to come back to: see `grid` and `stay`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Place {
+    pub choosing: Option<usize>,
     pub tab: usize,
     pub on_now: bool,
     pub tabs: bool,
@@ -180,7 +212,7 @@ pub struct Place {
 
 impl Default for Browser {
     fn default() -> Browser {
-        Browser { tab: 0, on_now: true, at: [0; TABS.len()], first_row: [0; TABS.len()], detail: None, setting: 0, settings: 0, search: Default::default(), chip: None, device: None, devices: 0, tabs: false, check: Default::default(), kinds: &ORDER }
+        Browser { choosing: None, first_choice: false, tab: 0, on_now: true, at: [0; TABS.len()], first_row: [0; TABS.len()], detail: None, setting: 0, settings: 0, search: Default::default(), chip: None, device: None, devices: 0, tabs: false, check: Default::default(), kinds: &ORDER }
     }
 }
 
@@ -260,6 +292,9 @@ impl Browser {
             return home(library).into_iter().flat_map(|shelf| shelf.cards).collect();
         }
         let mut cards = Vec::new();
+        if self.tab == PLAYLISTS && library.takes_links() {
+            cards.push(crate::free::add_card());
+        }
         if self.tab == PLAYLISTS
             && let Some(uri) = library.liked_songs()
         {
@@ -291,7 +326,7 @@ impl Browser {
     /// Where the listener is, to come back to with `return_to`.
     pub fn place(&self) -> Place {
         let search = (self.search.cell, self.search.in_results, self.search.at);
-        Place { tab: self.tab, on_now: self.on_now, tabs: self.tabs, chip: self.chip, device: self.device, at: self.at, first_row: self.first_row, setting: self.setting, detail: self.detail.as_ref().map(|detail| (detail.at, detail.first, detail.button)), search, check: self.check }
+        Place { choosing: self.choosing, tab: self.tab, on_now: self.on_now, tabs: self.tabs, chip: self.chip, device: self.device, at: self.at, first_row: self.first_row, setting: self.setting, detail: self.detail.as_ref().map(|detail| (detail.at, detail.first, detail.button)), search, check: self.check }
     }
 
     /// Back to where the listener was. What is opened stays opened: only the place in it is put back.
@@ -388,6 +423,9 @@ impl Browser {
             Key::Next => self.at[self.tab] = (at + 1).min(cards.len().saturating_sub(1)),
             Key::Take => {
                 if let Some(card) = cards.get(at) {
+                    if card.uri == crate::free::ADD {
+                        return Asked::Add;
+                    }
                     let kind = kind_of(&card.uri);
                     let source = if kind == Kind::Show { Source::Episodes(card.uri.clone()) } else { Source::Tracks(card.uri.clone()) };
                     library.get(&source);

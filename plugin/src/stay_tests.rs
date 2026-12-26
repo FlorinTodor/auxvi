@@ -115,7 +115,7 @@ fn let_go_and_it_is_gone_within_half_a_second() {
     drive.press(L).wait(100);
     assert!(!drive.stay.is_shown(), "a press that may be a tap shows nothing");
     drive.wait(1500);
-    assert!(drive.stay.is_shown() && !drive.stay.is_inside() && drive.stay.told() == Told { hidden: hold::DOWN, menu: false, stick: Stick::NoDown });
+    assert!(drive.stay.is_shown() && !drive.stay.is_inside() && drive.stay.told() == Told { hidden: hold::DOWN, menu: false, stick: Stick::NoDown, triggers: false });
     assert_eq!((drive.stay.strength(drive.now), drive.stay.foot(true, Some(10))), (1.0, Foot::Peek { pad: true }));
     drive.let_go(L).wait(300);
     assert!(drive.stay.is_shown() && drive.stay.strength(drive.now) < 0.7);
@@ -379,6 +379,31 @@ fn it_goes_when_nothing_is_pressed_when_b_is_kept_down_and_when_the_drive_change
 }
 
 #[test]
+fn a_stall_of_the_game_does_not_throw_out_who_still_holds_the_menu() {
+    // On a pad, in the panel: the highlight stays where it was and A is still the panel's.
+    let mut drive = Drive::on_a_pad();
+    drive.press(L).wait(400).tap(&[SD, SR]);
+    let at = drive.at();
+    drive.now += Duration::from_millis(1600);
+    drive.wait(33);
+    assert_eq!((drive.stay.is_inside(), drive.at(), drive.gone()), (true, at, None));
+    assert!(drive.stay.told().hidden & hold::A != 0);
+    // Only looked at, with either.
+    for mut drive in [Drive::on_a_pad(), Drive::new()] {
+        drive.press(L).wait(400);
+        drive.now += Duration::from_millis(1600);
+        drive.wait(33);
+        assert_eq!((drive.stay.is_shown(), drive.gone()), (true, None));
+    }
+    // Let go while the game stood still, as for its pause menu: gone.
+    let mut drive = Drive::on_a_pad();
+    drive.press(L).wait(400).tap(&[SD]).let_go(L);
+    drive.now += Duration::from_secs(3);
+    drive.wait(33);
+    assert_eq!((drive.stay.is_shown(), drive.gone()), (false, Some(Why::Paused)));
+}
+
+#[test]
 fn with_the_menu_held_the_station_can_be_changed_and_x_and_y_do_the_two_usual_things() {
     let mut drive = Drive::new();
     drive.press(L).wait(500).tap(&[keys::PAD_X, keys::PAD_Y]);
@@ -563,7 +588,7 @@ fn on_a_pad_b_on_the_top_row_gives_the_stick_back_to_the_radio_menu() {
     drive.press(L).wait(700).tap(&[SD, SR]).press(PB).wait(60).let_go(PB).wait(33);
     assert!(drive.stay.is_shown() && !drive.stay.is_inside());
     drive.wait(100);
-    assert_eq!(drive.stay.told(), Told { hidden: hold::DOWN, menu: false, stick: Stick::NoDown });
+    assert_eq!(drive.stay.told(), Told { hidden: hold::DOWN, menu: false, stick: Stick::NoDown, triggers: false });
     // Up, left and right are the game's now, and down goes in again, where one was.
     drive.tap(&[SU, SR]);
     assert!(!drive.stay.is_inside());
@@ -619,4 +644,26 @@ fn on_the_stick_left_walks_on_and_a_right_after_a_push_is_a_press() {
     assert_eq!(pad.update(&[Button::Back], |button| button == Button::Back, start), []);
     assert_eq!(pad.update(&[UP], |button| button == Button::Back || button == UP, start + 9 * FRAME), [Did::Volume(true)]);
     assert_eq!(pad.update(&[], |_| false, start + 12 * FRAME), []);
+}
+
+#[test]
+fn b_held_with_a_trigger_is_the_volume_and_the_car_does_not_feel_it() {
+    let (mut pad, start) = (Pad { holding: true, ..Pad::default() }, Instant::now());
+    let b = |button| button == Button::Back;
+    // The gas alone is the game's, also with B pressed after it.
+    assert_eq!(pad.triggers(&[keys::PAD_RT], |_| true, start), None);
+    assert_eq!(pad.update(&[Button::Back], b, start + FRAME), []);
+    assert_eq!((pad.triggers(&[], |key| key == keys::PAD_RT, start + 2 * FRAME), pad.trigger), (None, None));
+    // Pulled with B held: louder at once, and on while it is kept down.
+    let at = start + 3 * FRAME;
+    assert_eq!(pad.triggers(&[keys::PAD_RT], |key| key == keys::PAD_RT, at), Some(Did::Volume(true)));
+    assert!(pad.trigger.is_some());
+    assert_eq!(pad.triggers(&[], |key| key == keys::PAD_RT, at + REPEAT_AFTER), Some(Did::Volume(true)));
+    assert_eq!(pad.triggers(&[], |_| false, at + REPEAT_AFTER + REPEAT_EVERY), None);
+    assert_eq!(pad.triggers(&[keys::PAD_LT], |key| key == keys::PAD_LT, at + 2 * REPEAT_AFTER), Some(Did::Volume(false)));
+    // B held that long closes nothing, and let go it is no step back; the trigger is kept until it is up as well.
+    assert_eq!(pad.update(&[], b, at + 3 * CLOSE_HOLD), []);
+    assert_eq!(pad.update(&[], |_| false, at + 3 * CLOSE_HOLD + FRAME), []);
+    assert_eq!((pad.triggers(&[], |_| true, at + 4 * CLOSE_HOLD), pad.trigger.is_some()), (None, true));
+    assert_eq!((pad.triggers(&[], |_| false, at + 5 * CLOSE_HOLD), pad.trigger), (None, None));
 }
