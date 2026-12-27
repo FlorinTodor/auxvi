@@ -434,7 +434,8 @@ take up to a quarter of a minute.
   API key for it from Spotify for Developers. The settings page in the game leads you to both.
 - Windows. To build it yourself also [Rust](https://rustup.rs) and Python 3.11 or later; the
   [download](#install) needs neither.
-- A pad is optional; the mod was built and tried with an Xbox Series pad.
+- A pad is optional; the mod was built and tried with an Xbox Series pad. A DualShock 4 works too where the runner
+  reads it by itself (seen on a build of VODKA 0.9.2, over Bluetooth); a DualSense is not read yet.
 
 Want a look first? Install with `--demo` (or set `demo = yes` in the settings file): the panel shows
 the demo library of the pictures above and works without Spotify, Soloist or an account. Nothing is

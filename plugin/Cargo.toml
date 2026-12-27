@@ -109,3 +109,7 @@ path = "src/bin/updatecheck.rs"
 [[bin]]
 name = "tubecheck"
 path = "src/bin/tubecheck.rs"
+
+[[bin]]
+name = "sonycheck"
+path = "src/bin/sonycheck.rs"

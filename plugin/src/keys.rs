@@ -164,7 +164,7 @@ impl Keyboard {
         let bits = |(buttons, lt, rt): (u16, u8, u8)| (buttons & 0xF3FF) | if pulled(lt, held_lt) { 0x0400 } else { 0 } | if pulled(rt, held_rt) { 0x0800 } else { 0 };
         let loader = crate::vicehook::pad_state();
         let by_loader = loader.as_ref().map(|pad| bits((pad.buttons, pad.left_trigger, pad.right_trigger)));
-        let windows = xinput::read();
+        let windows = xinput::read().or_else(crate::sony::read);
         let by_windows = windows.map(|(buttons, lt, rt, _)| bits((buttons, lt, rt)));
         let stick = windows.map(|(.., sticks)| sticks).or(loader.map(|pad| pad.sticks)).map(|[_, _, x, y]| (x, y));
         // One of them only: the two do not show a press at the same moment, and taken together a short
@@ -180,7 +180,7 @@ impl Keyboard {
             crate::vicehook::log(match (by_loader.is_some(), by_windows.is_some()) {
                 (true, true) => "pad: the loader and Windows both see a pad: reading it from Windows",
                 (true, false) => "pad: the loader sees a pad, Windows' XInput does not: reading it through the loader",
-                (false, true) => "pad: the loader sees no pad, Windows does: reading it from Windows",
+                (false, true) => "pad: the loader sees no pad, Windows or the runner (a DualShock 4) does: reading it from there",
                 (false, false) => "pad: neither the loader nor Windows sees a pad: only the loader's key events remain",
             });
         }

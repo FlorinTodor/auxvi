@@ -62,6 +62,7 @@ mod config;
 mod folder;
 mod guard;
 pub mod hold;
+pub mod sony;
 pub mod limit;
 #[cfg(feature = "robot")]
 mod robot;
