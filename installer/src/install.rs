@@ -605,8 +605,8 @@ mod tests {
         let names: Vec<String> = loader::FILES.iter().map(|(from, _)| format!("{}/{from}", loader::BUNDLE)).collect();
         let bodies: Vec<Vec<u8>> = loader::FILES.iter().map(|(from, _)| format!("bundle file {from} ").repeat(40).into_bytes()).collect();
         let mut files: Vec<(&str, &[u8])> = names.iter().map(String::as_str).zip(bodies.iter().map(Vec::as_slice)).collect();
-        files.push(("VISE-Runner-Bundle-0.9.5-windows-x64/plugins/vise-menu.asi", b"not wanted"));
-        files.push(("VISE-Runner-Bundle-0.9.5-windows-x64/vise-bundle.json", br#"{"version": "0.9.5"}"#));
+        files.push(("VISE-Runner-Bundle-1.1.0-windows-x64/plugins/vise-menu.asi", b"not wanted"));
+        files.push(("VISE-Runner-Bundle-1.1.0-windows-x64/vise-bundle.json", br#"{"version": "1.1.0"}"#));
         let packed = zip::pack(&files, true);
         let sha256 = hash::sha256_hex(&packed);
         (packed, sha256)
@@ -797,7 +797,7 @@ mod tests {
     fn a_damaged_archive_with_the_right_hash_changes_nothing() {
         let folder = Folder::game("bad-zip");
         let before = folder.snapshot();
-        let packed = zip::pack(&[("VISE-Runner-Bundle-0.9.5-windows-x64/xinput1_4.dll", b"only one file")], false);
+        let packed = zip::pack(&[("VISE-Runner-Bundle-1.1.0-windows-x64/xinput1_4.dll", b"only one file")], false);
         let tried = add_loader(folder.root(), &packed, &hash::sha256_hex(&packed), false, &stamp(0));
         assert!(matches!(tried, Err(Fail::Download(_))));
         assert_eq!(folder.snapshot(), before);
@@ -879,7 +879,7 @@ mod tests {
         let folder = Folder::game("same-loader");
         let (packed, sha256) = bundle();
         let archive = Archive::open(&packed).expect("a good archive");
-        folder.put("xinput1_4.dll", &archive.read("VISE-Runner-Bundle-0.9.5-windows-x64/xinput1_4.dll").expect("in it"));
+        folder.put("xinput1_4.dll", &archive.read("VISE-Runner-Bundle-1.1.0-windows-x64/xinput1_4.dll").expect("in it"));
         add_loader(folder.root(), &packed, &sha256, false, &stamp(0)).expect("unpacks");
         let list = manifest::read(folder.root()).expect("readable").expect("there");
         assert!(list.entry("xinput1_4.dll").is_none());

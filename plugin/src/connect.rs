@@ -347,8 +347,9 @@ fn open(address: &str) {
 
 /// Why something failed, short enough for a row: its first sentence, without a full stop.
 fn short(why: &str) -> String {
-    let first = why.split(['.', ':', '\n']).next().unwrap_or(why).trim();
-    let mut text: String = first.chars().take(70).collect();
+    // What was answered stands in brackets behind the words: that is for the log.
+    let first = why.split(['(', ':', '\n']).next().unwrap_or(why).trim();
+    let mut text: String = first.chars().take(90).collect();
     if let Some(letter) = text.get_mut(..1) {
         letter.make_ascii_uppercase();
     }
@@ -403,6 +404,7 @@ mod tests {
     fn a_failure_is_said_in_a_few_words() {
         assert_eq!(short("the port is taken: another login waits. Close it"), "The port is taken");
         assert_eq!(short(""), "Spotify did not answer");
-        assert_eq!(short(&"x".repeat(200)).len(), 70);
+        assert_eq!(short(&"x".repeat(200)).len(), 90);
+        assert_eq!(short("Spotify refused this account. Use the account that made the app; it needs Premium (/me: http status: 403)"), "Spotify refused this account. Use the account that made the app; it needs Premium");
     }
 }

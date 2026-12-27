@@ -17,15 +17,15 @@ use windows_sys::Win32::{
 };
 
 /// The bundle the mod was tried with, on every program runners.rs knows.
-pub const VERSION: &str = "0.9.5";
+pub const VERSION: &str = "1.1.0";
 /// The name of the bundle, which is also the folder inside its zip.
-pub const BUNDLE: &str = "VISE-Runner-Bundle-0.9.5-windows-x64";
+pub const BUNDLE: &str = "VISE-Runner-Bundle-1.1.0-windows-x64";
 pub const HOST: &str = "github.com";
-pub const PATH: &str = "/letilav0/VISE/releases/download/v0.9.5/VISE-Runner-Bundle-0.9.5-windows-x64.zip";
+pub const PATH: &str = "/letilav0/VISE/releases/download/v1.1.0/VISE-Runner-Bundle-1.1.0-windows-x64.zip";
 /// Of the release's own SHA256SUMS.txt. Anything else is not unpacked.
-pub const SHA256: &str = "d4295e512904354bd1932d01a71ea2cd91a9fd6718635e68794f2c75e584622e";
+pub const SHA256: &str = "332fa77015bf4265c0bed805743c5cc403760ab1f9b37d01b5d8a366fb8755df";
 /// About how big the download is, for the line that says what is fetched.
-pub const SIZE_MB: u32 = 16;
+pub const SIZE_MB: u32 = 18;
 
 /// The files of the bundle that go into the game folder, and where. The same list as
 /// tools/install.py: the loader, its hook, the two profiles of the game build, the licences.
@@ -43,15 +43,17 @@ pub const FILES: [(&str, &str); 7] = [
 pub const LIST: &str = "vise-bundle.json";
 
 /// The SHA-256 of vise_core.dll in each bundle this program knows by name.
-pub const KNOWN_CORES: [(&str, &str); 5] = [
+pub const KNOWN_CORES: [(&str, &str); 7] = [
     ("e6be3dd322d589592863e6fe5fc70bd42a1553fd83cb18dc6ecc103776349cf3", "0.9.5"),
     ("db3e5c593e59865d51eb7619873fc8bd6bfc9089377f1534d3e2aa052b435c0e", "0.9.7"),
     ("8e641290aebf516e4e10d52fa46ba48d5a5fdf8c528e8936376d9a52ed12a1e4", "0.9.8"),
     ("58c038159242ef6f3aab2c6a4696c35003e51ed8e3e24057beb38e0a2039312c", "0.9.9"),
     ("1f0f980ab49d5ff4bcabae4640a5522fea93af3e78b51cf9c56e7c9fad50cbee", "0.9.10"),
+    ("a46853ccd54bc81ce37c2fac0bb235ad809aa6d951b38be413b601768fa4e23f", "1.0.1"),
+    ("f4a7cef12fe1a80e9cb891ea060601c2d2c4e4107c10557b3222b7dc42fcf3bc", "1.1.0"),
 ];
 /// The SHA-256 of xinput1_4.dll in the wanted bundle.
-const PROXY_SHA256: &str = "ccc77abc8a6218f569892cdd03187a24827c39c20e79e6403f654e48fbc9dfdd";
+const PROXY_SHA256: &str = "1468947b34a42fd3cc6faffa6bb70bbd2c3ade378710e23cc8c4cfed31864873";
 
 /// The settings file written when the game folder has none, with the settings the mod was tried with.
 pub const VISE_INI: &str = "[vise]\r\ntick_hz = 60\r\ngame_tick = frame\r\nlog_level = info\r\nenable_luau_watch = false\r\n# No DX12 hook at all: DLSS frame generation and frame pacing stay as the program that starts the game runs them.\r\nenable_overlay = false\r\nframe_gen_compat = safe\r\ncheck_updates = false\r\nenable_save_blob = false\r\n";
@@ -224,7 +226,7 @@ mod tests {
 
     #[test]
     fn the_address_is_the_one_release_file() {
-        assert_eq!(url(), "https://github.com/letilav0/VISE/releases/download/v0.9.5/VISE-Runner-Bundle-0.9.5-windows-x64.zip");
+        assert_eq!(url(), "https://github.com/letilav0/VISE/releases/download/v1.1.0/VISE-Runner-Bundle-1.1.0-windows-x64.zip");
         assert_eq!(SHA256.len(), 64);
     }
 
@@ -264,6 +266,6 @@ mod tests {
         assert_eq!(look(&[("vise_core.dll", b"a")]), Some(InTheWay::Part(None)));
         assert_eq!(look(&[("xinput1_4.dll", b"loads vise_core.dll")]), Some(InTheWay::Part(None)));
         assert_eq!(look(&[("xinput1_4.dll", b"another tool")]), None);
-        assert_eq!(look(&[(LIST, br#"{"version": "0.9.5"}"#)]), None, "the wanted bundle may be made whole");
+        assert_eq!(look(&[(LIST, br#"{"version": "1.1.0"}"#)]), None, "the wanted bundle may be made whole");
     }
 }

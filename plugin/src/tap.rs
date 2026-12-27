@@ -8,11 +8,12 @@
 //! - What was taken is held here for a moment (`Held`) until the game asks for it.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{AudioSessionStateActive, DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eRender};
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::core::{GUID, Interface};
 
 use crate::audio::{CHANNELS, RATE};
@@ -194,7 +195,11 @@ pub fn whole(samples: &[f32], volume: f32, out: &mut Vec<i16>) {
 pub fn capture(pid: u32, log: &dyn Fn(&str), keep: &dyn Fn() -> bool, gain: &dyn Fn() -> f32, take: &mut dyn FnMut(&mut [f32])) -> Result<(), Box<dyn std::error::Error>> {
     let format = wasapi::WaveFormat::new(32, 32, wasapi::SampleType::Float, RATE as usize, CHANNELS, None);
     let mut client = wasapi::AudioClient::new_application_loopback_client(pid, true)?;
-    client.initialize_client(&format, wasapi::Direction::Capture, wasapi::StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 }, None)?;
+    // A session of its own, held at full level: Windows applies the volume and the mute of the program that captures to
+    // what it captures. In the game's session the music went silent whenever the game was muted or turned down in
+    // Windows' volume mixer, while the player and the panel went on as if it were heard.
+    let session = GUID::new()?;
+    client.initialize_client(&format, wasapi::Direction::Capture, wasapi::StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 }, Some(session))?;
     let event = client.set_get_eventhandle()?;
     let capture = client.get_audiocaptureclient()?;
     let block = CHANNELS * 4;
@@ -202,8 +207,13 @@ pub fn capture(pid: u32, log: &dyn Fn(&str), keep: &dyn Fn() -> bool, gain: &dyn
     let mut samples: Vec<f32> = Vec::new();
     client.start_stream()?;
     log(&format!("Spotify: taking the sound of process {pid}"));
+    let (mut held_up_at, mut stalled) = (None::<Instant>, Stalled::default());
     while keep() {
         let _ = event.wait_for_event(50);
+        if held_up_at.is_none_or(|at| at.elapsed() >= HELD_UP_EVERY) {
+            held_up_at = Some(Instant::now());
+            hold_up(&session);
+        }
         let gain = gain();
         samples.clear();
         while capture.get_next_packet_size()?.is_some_and(|frames| frames > 0) {
@@ -213,12 +223,70 @@ pub fn capture(pid: u32, log: &dyn Fn(&str), keep: &dyn Fn() -> bool, gain: &dyn
             }
             samples.extend(buffer[..frames as usize * block].chunks_exact(4).map(|sample| f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]) * gain));
         }
+        if stalled.look(samples.iter().any(|sample| *sample != 0.0), Instant::now()) {
+            let ours = crate::ytmusic::tree(pid, &crate::desktop::processes());
+            if sounding(&|pid| ours.contains(&pid)).peak > 0.0005 {
+                let _ = client.stop_stream();
+                STALLS.fetch_add(1, Ordering::Relaxed);
+                return Err("it brings nothing although the player gives sound: started again".into());
+            }
+        }
         if !samples.is_empty() {
             take(&mut samples);
         }
     }
     client.stop_stream()?;
     Ok(())
+}
+
+const HELD_UP_EVERY: Duration = Duration::from_millis(500);
+/// Nothing but digital silence for so long: it is looked whether the player gives sound. Doubled with each new start
+/// that did not help.
+const STALLED_AFTER: Duration = Duration::from_secs(4);
+/// New starts since sound last came.
+static STALLS: AtomicU32 = AtomicU32::new(0);
+
+/// Notices a capture that brings nothing at all.
+#[derive(Default)]
+struct Stalled {
+    since: Option<Instant>,
+}
+
+impl Stalled {
+    /// `sound`: something came just now. True when it is time to look whether there should have been more.
+    fn look(&mut self, sound: bool, now: Instant) -> bool {
+        if sound {
+            STALLS.store(0, Ordering::Relaxed);
+            self.since = None;
+            return false;
+        }
+        let wait = STALLED_AFTER * (1 << STALLS.load(Ordering::Relaxed).min(6));
+        if now.duration_since(*self.since.get_or_insert(now)) < wait {
+            return false;
+        }
+        self.since = Some(now);
+        true
+    }
+}
+
+/// Sets the capture's own session `guid` back to full level when anything turned it down or muted it. The game's own
+/// session is left as the listener set it.
+fn hold_up(guid: &GUID) {
+    let (own, guid) = (std::process::id(), format!("{guid:?}").to_uppercase());
+    for session in sessions(&|pid| pid == own) {
+        unsafe {
+            let named = session.cast::<IAudioSessionControl2>().and_then(|session| session.GetSessionInstanceIdentifier()).is_ok_and(|name| {
+                let same = name.to_string().is_ok_and(|name| name.to_uppercase().contains(&guid));
+                CoTaskMemFree(Some(name.0.cast()));
+                same
+            });
+            let level = level_of(&session);
+            if named && (level.muted || level.volume < 1.0) {
+                let _ = session.SetMasterVolume(1.0, &GUID::zeroed());
+                let _ = session.SetMute(false, &GUID::zeroed());
+            }
+        }
+    }
 }
 
 /// How loud an audio session is set, and whether it is muted.
@@ -414,6 +482,20 @@ mod tests {
         let mut held = Held::default();
         held.fill(&mut out, true);
         assert_eq!(held.hearing(), (true, false));
+    }
+
+    #[test]
+    fn a_capture_that_brings_nothing_is_looked_at_and_ever_less_often_when_a_new_start_did_not_help() {
+        let (mut stalled, at) = (Stalled::default(), Instant::now());
+        let after = |seconds: u64| at + Duration::from_secs(seconds);
+        assert!(!stalled.look(true, at) && !stalled.look(false, after(1)) && !stalled.look(false, after(4)));
+        assert!(stalled.look(false, after(5)));
+        assert!(!stalled.look(false, after(6)));
+        STALLS.store(1, Ordering::Relaxed);
+        let mut again = Stalled::default();
+        assert!(!again.look(false, after(10)) && !again.look(false, after(17)) && again.look(false, after(18)));
+        assert!(!again.look(true, after(19)));
+        assert_eq!(STALLS.load(Ordering::Relaxed), 0);
     }
 
     #[test]

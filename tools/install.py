@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local import APP, HERE, SETTINGS
 
-BUNDLE = HERE / "vise" / "VISE-Runner-Bundle-0.9.5-windows-x64"
+BUNDLE = HERE / "vise" / "VISE-Runner-Bundle-1.1.0-windows-x64"
 PLUGIN = HERE / "target" / "release" / "spotify_radio.dll"
 MANIFEST = HERE / "installed.json"
 # The copy of the list inside the game folder, in the plugin's own folder.

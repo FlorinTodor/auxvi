@@ -29,7 +29,7 @@ pub fn set(manager: u64, ours: &[u32], entries: &[(u32, u32, Option<u64>)]) -> b
     };
     let mut all: Vec<[u32; ENTRY_WORDS]> = known.iter().copied().filter(|entry| !ours.contains(&entry[0])).collect();
     all.extend(entries.iter().map(|(station, label, logo)| {
-        let logo = logo.map(logo::texture).filter(|logo| is_loaded(*logo)).unwrap_or(0);
+        let logo = logo.and_then(shown).unwrap_or(0);
         [*station, *label, logo as u32, (logo >> 32) as u32, 0, 0]
     }));
     if all == known {
@@ -70,8 +70,24 @@ pub fn load_logo(key: u64, pool: &Path) -> LogoLoad {
     if load(path.as_ptr()) != 0 && is_loaded(logo::texture(key)) {
         return LogoLoad::Loaded;
     }
-    vicehook::log(&format!("the game did not take the logo {key:016x}"));
-    LogoLoad::Failed
+    // larp-more-better 0.9 loads no pool file of ours: the logo goes in the way the panel's pictures do.
+    let given = logo::picture(pool, key).and_then(|pixels| super::vise::picture(&logo::texture_name(key), logo::SIZE, logo::SIZE, &pixels));
+    let Some(texture) = given else {
+        vicehook::log(&format!("the game did not take the logo {key:016x}"));
+        return LogoLoad::Failed;
+    };
+    vicehook::log(&format!("the logo {key:016x} went in through VISE (as {texture:016x}, found by the game: {})", is_loaded(texture)));
+    GIVEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((key, texture));
+    LogoLoad::Loaded
+}
+
+/// The logos the game's own loader refused and VISE took: the logo, and the picture it is now.
+static GIVEN: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(Vec::new());
+
+/// The picture the game shows for this logo, if it holds one.
+fn shown(key: u64) -> Option<u64> {
+    let given = GIVEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().find(|given| given.0 == key).map(|given| given.1);
+    given.or_else(|| Some(logo::texture(key)).filter(|texture| is_loaded(*texture)))
 }
 
 pub fn is_loaded(texture: u64) -> bool {

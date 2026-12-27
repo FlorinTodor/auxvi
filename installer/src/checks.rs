@@ -472,11 +472,11 @@ mod tests {
         assert!(state.checks()[2].text.starts_with("A VISE loader of an unknown version is here and stays as it is."));
         folder.put(loader::LIST, br#"{"version": "0.9.10"}"#);
         let state = look(&folder, false, Some("1.0.0"));
-        assert_eq!(state.checks()[2], line(Mark::Note, "The VISE loader 0.9.10 is here and stays as it is. The mod was tried with 0.9.5."));
+        assert_eq!(state.checks()[2], line(Mark::Note, "The VISE loader 0.9.10 is here and stays as it is. The mod was tried with 1.1.0."));
         assert_eq!(state.blocker(), None);
-        let known = Loader { version: Some("0.9.5".into()), ..Loader::default() };
+        let known = Loader { version: Some("1.1.0".into()), ..Loader::default() };
         let state = State { loader: known, ..state };
-        assert_eq!(state.checks()[2], line(Mark::Ok, "The VISE loader is here (bundle 0.9.5)."));
+        assert_eq!(state.checks()[2], line(Mark::Ok, "The VISE loader is here (bundle 1.1.0)."));
     }
 
     #[test]

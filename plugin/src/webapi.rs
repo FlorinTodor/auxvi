@@ -3,7 +3,7 @@
 //! (the listener agrees in their own browser); the access token is renewed from it as needed.
 
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -281,14 +281,25 @@ pub fn login_for(scopes: &str, client_id: &str, file: &Path, wait: Duration, ope
     );
     // The browser is sent to a page of ours first, not straight to Spotify's: see `first_page`.
     open(&format!("http://{LISTEN}/"));
-    let code = wait_for_code(&listener, &state, wait, &address)?;
+    let (code, mut tab) = wait_for_code(&listener, &state, wait, &address)?;
+    let done = finish(client_id, file, &code, &verifier);
+    // Only now is it known whether it worked: the page in the browser says what really came of it.
+    let words = match &done {
+        Ok(_) => "The car radio can read your Spotify library now. You can close this tab.".to_string(),
+        Err(why) => format!("The login did not work. {why}"),
+    };
+    let _ = tab.write_all(page(&words).as_bytes());
+    done
+}
+
+/// The rest of a login, once the listener agreed: `code` becomes a login that Spotify answers to, and only then is it saved.
+fn finish(client_id: &str, file: &Path, code: &str, verifier: &str) -> Result<String, String> {
     let agent = agent();
-    let form = [("grant_type", "authorization_code"), ("code", code.as_str()), ("redirect_uri", REDIRECT), ("client_id", client_id), ("code_verifier", verifier.as_str())];
+    let form = [("grant_type", "authorization_code"), ("code", code), ("redirect_uri", REDIRECT), ("client_id", client_id), ("code_verifier", verifier)];
     let mut login = Login { client_id: client_id.to_string(), ..Login::default() };
-    take(&mut login, &token_call(&agent, &form)?)?;
-    save(file, &login)?;
+    take(&mut login, &token_call(&agent, &form).map_err(|why| told(&why))?)?;
     let api = Api { file: file.to_path_buf(), login: Mutex::new(login), agent, device: Mutex::default() };
-    let me = api.get("/me")?;
+    let me = api.get("/me").map_err(|why| told(&why))?;
     {
         let mut login = api.login();
         login.user = me["display_name"].as_str().or(me["id"].as_str()).unwrap_or_default().to_string();
@@ -302,7 +313,7 @@ pub fn login_for(scopes: &str, client_id: &str, file: &Path, wait: Duration, ope
 /// The code the browser comes back with once the listener agreed. A browser coming back from the page of
 /// an earlier try (its tab was left open and agreed in) is sent on to this try's page at `address`, a few
 /// times at most: Spotify, having their word already, sends it straight back with the right answer.
-fn wait_for_code(listener: &TcpListener, state: &str, wait: Duration, address: &str) -> Result<String, String> {
+fn wait_for_code(listener: &TcpListener, state: &str, wait: Duration, address: &str) -> Result<(String, TcpStream), String> {
     listener.set_nonblocking(true).map_err(|error| error.to_string())?;
     let started = std::time::Instant::now();
     let mut sent_on = 0;
@@ -327,15 +338,14 @@ fn wait_for_code(listener: &TcpListener, state: &str, wait: Duration, address: &
         }
         let query = asked.split_once('?').map(|(_, query)| query.to_string()).unwrap_or_default();
         let value = |name: &str| query.split('&').filter_map(|pair| pair.split_once('=')).find(|(key, _)| *key == name).map(|(_, value)| value.to_string());
-        let answer = |text: &str| format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:sans-serif;background:#121212;color:#fff;padding:3em\"><h2>{text}</h2>{TELLS_THE_FIRST_PAGE}</body></html>");
         if let Some(error) = value("error") {
-            let _ = stream.write_all(answer("Not connected. You can close this tab.").as_bytes());
+            let _ = stream.write_all(page("Not connected. You can close this tab.").as_bytes());
             return Err(format!("Spotify said: {error}"));
         }
         match came_back(value("code"), value("state").as_deref(), state, sent_on) {
             Back::Agreed(code) => {
-                let _ = stream.write_all(answer("The car radio can read your Spotify library now. You can close this tab.").as_bytes());
-                return Ok(code);
+                // Answered by `login_for`, when it knows how it went.
+                return Ok((code, stream));
             }
             Back::FromAnEarlierTry => {
                 sent_on += 1;
@@ -343,7 +353,7 @@ fn wait_for_code(listener: &TcpListener, state: &str, wait: Duration, address: &
                 let _ = stream.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {address}\r\nConnection: close\r\n\r\n").as_bytes());
             }
             Back::StaleForGood => {
-                let _ = stream.write_all(answer("This tab is from an earlier try. Close every Spotify tab, then start the login once more.").as_bytes());
+                let _ = stream.write_all(page("This tab is from an earlier try. Close every Spotify tab, then start the login once more.").as_bytes());
             }
             // The browser also asks for the favicon and the like.
             Back::Other => {
@@ -351,6 +361,25 @@ fn wait_for_code(listener: &TcpListener, state: &str, wait: Duration, address: &
             }
         }
     }
+}
+
+/// A page of ours with one line on it.
+fn page(text: &str) -> String {
+    format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:sans-serif;background:#121212;color:#fff;padding:3em\"><h2>{text}</h2>{TELLS_THE_FIRST_PAGE}</body></html>")
+}
+
+/// Why a login failed, in words that help, then what was answered.
+fn told(why: &str) -> String {
+    let help = if why.contains("403") {
+        "Spotify refused this account. Use the account that made the app; it needs Premium"
+    } else if why.contains("400") || why.contains("401") {
+        "Spotify did not take the login. Check the Client ID and try again"
+    } else if why.contains("429") {
+        "Spotify had too many requests. Wait a few minutes and try again"
+    } else {
+        "Spotify could not be reached. Check your connection, VPN or firewall"
+    };
+    format!("{help} ({why})")
 }
 
 fn token_call(agent: &ureq::Agent, form: &[(&str, &str)]) -> Result<Value, String> {
@@ -619,6 +648,9 @@ mod tests {
         assert_eq!(came_back(Some("c".into()), Some("before"), "now", 0), Back::FromAnEarlierTry);
         assert_eq!(came_back(Some("c".into()), None, "now", SENT_ON_MOST), Back::StaleForGood);
         assert_eq!(came_back(None, None, "now", 0), Back::Other);
+        for (why, says) in [("/me: http status: 403", "Spotify refused this account"), ("the login was refused: http status: 400", "Spotify did not take the login"), ("/me: http status: 429", "Spotify had too many"), ("/me: timed out", "Spotify could not be reached")] {
+            assert!(told(why).starts_with(says) && told(why).ends_with(&format!("({why})")), "{why}");
+        }
         // The first page carries the address once, in its script, and nothing of it can end the script.
         let page = first_page("https://accounts.spotify.com/en/authorize?a=1&b=\"</script><x>");
         assert!(page.contains("var address = \"https://accounts.spotify.com/en/authorize?a=1&b=%22%3C/script%3E%3Cx%3E\";"));

@@ -78,7 +78,7 @@ not run it, use the zip.
 **With the zip.** With the game closed:
 
 1. **Have the VISE loader** in the folder of the runner's engine program ([which folder](#what-you-need)):
-   [runner bundle 0.9.5](https://github.com/letilav0/VISE/releases/tag/v0.9.5) (see
+   [runner bundle 1.1.0](https://github.com/letilav0/VISE/releases/tag/v1.1.0) (see
    [What you need](#what-you-need)).
 2. **Unpack the zip.** Take `auxvi-<version>.zip` from
    [Releases](https://github.com/MenfaMAN/auxvi/releases/latest) and unpack it into that same folder. An
@@ -415,9 +415,9 @@ take up to a quarter of a minute.
   | **LarpCity** 1.3.1 and 1.4-rc.4 | A build of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. With earlier versions, on 1.3.1: The station on the radio, the Spotify app's sound in the car, the panel under the radio menu, next track. Not tried there: the controller, your own library (the connected way), lyrics, frame generation. |
   | **Vice Mods VI** (vicemods6.com's app, which starts VODKA with its own VISE Menu) | The same four, with DLSS frame generation still running, and the app's volume given back when the game is closed. Not tried there: the controller, your own library, lyrics. |
   | **victory-bogdy** 2.5.0 | A build of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. **3.1.1, the current one, starts on AMD cards only and was not tried: there is no such card here.** With earlier versions: The same four, with DLSS frame generation still running (seen with the build before 0.3.0). Its engine loads its own ViceHook first, so the plugin's lines are in `mods\ViceHook.log`. Not tried there: the controller, your own library, lyrics. |
-  | **larp-more-better** 0.8.1 | A build of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. Before that: 0.7.0 with VISE 0.9.10, put in by the set-up program: your own library in the panel, its sound in the car, next track, a song added to the queue from outside the game, and catching a song from the game's radio. The station's name line under its tile stays empty there. Not tried: the controller, lyrics, frame generation switched on (the runner starts with it off). |
+  | **larp-more-better** 0.9.0 and 0.8.1 | On 0.9.0, with VISE 1.1.0 (older VISE does not work there): a build of 0.9.1 shortly before its release, with YouTube Free: the station and its logo on the radio, the panel, a playlist picked and played, next track. On 0.8.1: a build of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. Before that: 0.7.0 with VISE 0.9.10, put in by the set-up program: your own library in the panel, its sound in the car, next track, a song added to the queue from outside the game, and catching a song from the game's radio. The station's name line under its tile stays empty there. Not tried: the controller, lyrics, frame generation switched on (the runner starts with it off). |
   | **Tequila** 0.7.1 and 0.5.2 | 0.9.0 with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. With earlier versions: From 0.3.1: the same four, with its spin fix on and its engine started directly. Not tried there: a start through its launcher, the controller, lyrics, frame generation switched on. |
-  | **Clancy** 1.11.0 | 0.9.0 with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. With earlier versions: The same four (seen with the build 0.3.1 is made from). Not tried there: its launcher, the controller, lyrics, frame generation switched on. |
+  | **Clancy** 2.1.0 and 1.11.0 | 0.9.1 on 2.1.0 (a build shortly before its release) and 0.9.0 on 1.11.0, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. With earlier versions: The same four (seen with the build 0.3.1 is made from). Not tried there: its launcher, the controller, lyrics, frame generation switched on. |
 
   It talks to the game through VISE, and VISE also runs on CNF-Larp, DILIH, Jaxe, Sousa, LARPSLOP,
   ReVIctory, Vesper and VIctory, so it may well work there, but nobody has tried it: if you do, an
@@ -427,7 +427,7 @@ take up to a quarter of a minute.
   (`larp.exe`, `clancy.exe`), on Tequila its own folder (`tequila.exe`), on victory-bogdy the folder of the
   version its launcher starts (`victory-amd.exe`). The set-up program finds it by itself. Windows only (the sound is taken with a Windows API), so not VISE's Linux build.
 - **[VISE](https://github.com/letilav0/VISE)**, the loader the plugin runs under (MIT): runner bundle
-  0.9.5, whose core reports itself as 0.7.1. 0.9.10 was tried too, on larp-more-better.
+  1.1.0, tried on VODKA, Vodka Continued, larp-more-better, Clancy and Tequila. The other runners were tried with older ones.
 - For Spotify Free and YouTube: Microsoft Edge (part of Windows) or Google Chrome.
 - The Spotify app for Windows only if you connect nothing and want the station to play what the app plays.
 - For your library inside the game: **Spotify Premium**, Spotify's headless player **Soloist** and an
@@ -513,7 +513,7 @@ look without Spotify.
 
 What it does, if you would rather do it by hand:
 
-1. **Gets the loader.** `VISE-Runner-Bundle-0.9.5-windows-x64.zip` from VISE's releases, checked
+1. **Gets the loader.** `VISE-Runner-Bundle-1.1.0-windows-x64.zip` from VISE's releases, checked
    against the release's `SHA256SUMS.txt`, unpacked into `vise/`.
 
 2. **Builds the plugin.** `cargo build --release` in `plugin/`.

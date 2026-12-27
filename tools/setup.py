@@ -14,10 +14,10 @@ import hashlib, json, os, shutil, subprocess, sys, urllib.request, zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-BUNDLE = "VISE-Runner-Bundle-0.9.5-windows-x64"
-BUNDLE_URL = f"https://github.com/letilav0/VISE/releases/download/v0.9.5/{BUNDLE}.zip"
+BUNDLE = "VISE-Runner-Bundle-1.1.0-windows-x64"
+BUNDLE_URL = f"https://github.com/letilav0/VISE/releases/download/v1.1.0/{BUNDLE}.zip"
 # Of the release's own SHA256SUMS.txt: anything else is not unpacked.
-BUNDLE_SHA256 = "d4295e512904354bd1932d01a71ea2cd91a9fd6718635e68794f2c75e584622e"
+BUNDLE_SHA256 = "332fa77015bf4265c0bed805743c5cc403760ab1f9b37d01b5d8a366fb8755df"
 PLUGIN = HERE / "target" / "release" / "spotify_radio.dll"
 
 

@@ -67,6 +67,12 @@ pub fn image_file(folder: &Path, key: u64) -> PathBuf {
     folder.join(format!("{key:016x}.png"))
 }
 
+/// The logo's picture (RGBA, rows from the top), read from beside its pool file.
+pub fn picture(pool: &Path, key: u64) -> Option<Vec<u8>> {
+    let image = decode(&std::fs::read(image_file(pool.parent()?, key)).ok()?)?;
+    (image.dimensions() == (SIZE, SIZE)).then(|| image.into_raw())
+}
+
 pub fn texture(key: u64) -> u64 {
     hash(texture_name(key).as_bytes())
 }
@@ -90,7 +96,7 @@ pub fn make_pool(folder: &Path, key: u64) -> Option<()> {
     std::fs::rename(&part, &file).ok()
 }
 
-fn texture_name(key: u64) -> String {
+pub fn texture_name(key: u64) -> String {
     format!("spotify_radio_{key:016x}")
 }
 
