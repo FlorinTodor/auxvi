@@ -2,6 +2,7 @@
 //! `screen`, kept in a file of its own.
 
 use super::*;
+use crate::sony::name as sony;
 use crate::stay::Foot;
 
 /// The small line under the line of buttons.
@@ -43,17 +44,17 @@ fn entries(foot: &Foot, hints: &Hints, take: &str, back: &str, episode: bool, on
     let alone = |names: Vec<String>, does: &str| (String::new(), names, does.to_string());
     let pad = match foot {
         Foot::Peek { pad } => {
-            let next = if *pad { "Y" } else { &hints.track[1] };
+            let next = if *pad { sony("Y") } else { &hints.track[1] };
             return vec![alone(one(if *pad { "R-stick \u{2193}" } else { "\u{2193}" }), "Browse"), alone(one(&hints.pause), "Pause / play"), alone(one(next), &format!("Next {}", track.to_lowercase()))];
         }
         Foot::Inside { pad, .. } => *pad,
     };
-    let (a, b) = if pad { ("A", "B") } else { ("Enter", "Backspace") };
+    let (a, b) = if pad { (sony("A"), sony("B")) } else { ("Enter", "Backspace") };
     let mut entries = vec![alone(one(if pad { "R-stick" } else { "Arrows" }), "Move"), alone(one(a), take), alone(one(b), back)];
     if pad {
-        entries.push(alone(one("X"), "Pause"));
-        entries.push(alone(one("Y"), "Next"));
-        entries.push((b.to_string(), vec!["LT".to_string(), "RT".to_string()], "Volume".to_string()));
+        entries.push(alone(one(sony("X")), "Pause"));
+        entries.push(alone(one(sony("Y")), "Next"));
+        entries.push((b.to_string(), vec![sony("LT").to_string(), sony("RT").to_string()], "Volume".to_string()));
     } else {
         // A keyboard has keys of its own for these, whatever is open.
         entries.push(alone(hints.track.to_vec(), track));

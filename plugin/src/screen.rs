@@ -200,7 +200,7 @@ pub fn lines(account: &[setup::Row], prefs: &Prefs) -> Vec<Line> {
 
 impl Hints {
     pub fn pad() -> Hints {
-        Hints { take: "A".into(), pause: "X".into(), track: Default::default(), volume: Default::default(), said: String::new() }
+        Hints { take: crate::sony::name("A").into(), pause: crate::sony::name("X").into(), track: Default::default(), volume: Default::default(), said: String::new() }
     }
 
     pub fn keyboard(pause: String, track: [String; 2], volume: [String; 2]) -> Hints {
@@ -853,6 +853,10 @@ fn paint_detail(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, detail: &De
 
 /// A button of the pad as a coloured disc with its letter, or a key as a small plate with its name.
 fn key(canvas: &mut Canvas, fonts: &Fonts, name: &str, x: f32, y: f32) {
+    if is_sign(name) {
+        canvas.circle(x + 13.0, y + 13.0, 13.0, [20, 20, 24, 255]);
+        return canvas.pad_sign(name, x + 13.0, y + 13.0);
+    }
     let colour = match name {
         "A" => Some([107, 190, 69, 255]),
         "B" => Some([228, 58, 47, 255]),
@@ -873,8 +877,13 @@ fn key(canvas: &mut Canvas, fonts: &Fonts, name: &str, x: f32, y: f32) {
     }
 }
 
+/// A PlayStation pad's face button.
+fn is_sign(name: &str) -> bool {
+    matches!(name, "Cross" | "Circle" | "Square" | "Triangle")
+}
+
 fn key_width(fonts: &Fonts, name: &str) -> f32 {
-    if matches!(name, "A" | "B" | "X" | "Y") { 26.0 } else { (fonts.width(Face::Bold, 15.0, name) + 16.0).round() }
+    if is_sign(name) || matches!(name, "A" | "B" | "X" | "Y") { 26.0 } else { (fonts.width(Face::Bold, 15.0, name) + 16.0).round() }
 }
 
 /// The cover of `entry` as a square of `size`, a plain square until it has come, a heart for the liked songs.

@@ -37,6 +37,25 @@ thread_local! {
     static KNOWN: Cell<(usize, bool)> = const { Cell::new((0, false)) };
 }
 
+/// The pad the listener uses is this one: the panel shows its signs, not an Xbox pad's.
+pub static SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// What a button named as on an Xbox pad is called here.
+pub fn name(button: &str) -> &str {
+    if !SHOWN.load(Ordering::Relaxed) {
+        return button;
+    }
+    match button {
+        "A" => "Cross",
+        "B" => "Circle",
+        "X" => "Square",
+        "Y" => "Triangle",
+        "LT" => "L2",
+        "RT" => "R2",
+        other => other,
+    }
+}
+
 type Read = unsafe extern "system" fn(*mut c_void, *mut u8, u32, *mut u32, *mut c_void) -> i32;
 type Done = unsafe extern "system" fn(*mut c_void, *const c_void, *mut u32, u32, i32) -> i32;
 

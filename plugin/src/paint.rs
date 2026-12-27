@@ -397,6 +397,32 @@ impl Canvas {
         self.shape([x, y, side, side], color, |px, py| radius - ((px + x as f32 - cx).powi(2) + (py + y as f32 - cy).powi(2)).sqrt());
     }
 
+    /// A PlayStation pad's sign around `(cx, cy)`, drawn as lines two pixels wide.
+    pub fn pad_sign(&mut self, name: &str, cx: f32, cy: f32) {
+        type Line = [(f32, f32); 2];
+        let (color, lines): (Color, &[Line]) = match name {
+            "Cross" => ([124, 178, 232, 255], &[[(-5.5, -5.5), (5.5, 5.5)], [(-5.5, 5.5), (5.5, -5.5)]]),
+            "Square" => ([235, 140, 200, 255], &[[(-5.5, -5.5), (5.5, -5.5)], [(5.5, -5.5), (5.5, 5.5)], [(5.5, 5.5), (-5.5, 5.5)], [(-5.5, 5.5), (-5.5, -5.5)]]),
+            "Triangle" => ([64, 226, 160, 255], &[[(0.0, -7.5), (6.8, 4.5)], [(6.8, 4.5), (-6.8, 4.5)], [(-6.8, 4.5), (0.0, -7.5)]]),
+            _ => ([255, 102, 102, 255], &[]),
+        };
+        for y in (cy - 13.0) as i32..=(cy + 13.0) as i32 {
+            for x in (cx - 13.0) as i32..=(cx + 13.0) as i32 {
+                let (px, py) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                let away = lines.iter().map(|[(ax, ay), (bx, by)]| {
+                    let (dx, dy) = (bx - ax, by - ay);
+                    let along = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                    (px - ax - along * dx).hypot(py - ay - along * dy)
+                });
+                let away = if lines.is_empty() { (px.hypot(py) - 6.5).abs() } else { away.fold(f32::MAX, f32::min) };
+                let coverage = (1.6 - away).clamp(0.0, 1.0);
+                if coverage > 0.0 {
+                    self.blend(x, y, color, coverage);
+                }
+            }
+        }
+    }
+
     /// A triangle pointing right (the play sign), in the square of `side` at `x`, `y`.
     pub fn play_sign(&mut self, x: f32, y: f32, side: f32, color: Color) {
         let (left, tip) = (side * 0.16, side * 0.94);

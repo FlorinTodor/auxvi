@@ -41,6 +41,8 @@ static STOP_APP: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // With a PlayStation pad's signs.
+    spotify_radio::sony::SHOWN.store(std::env::var_os("UISHOT_SONY").is_some(), Ordering::Relaxed);
     if args.len() != 5 && args.len() != 6 {
         eprintln!("usage: uishot <login file, or the word demo> <covers folder> <backdrop.png> <out folder>");
         std::process::exit(1);
