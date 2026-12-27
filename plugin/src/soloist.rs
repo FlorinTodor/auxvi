@@ -518,7 +518,9 @@ impl Soloist {
         }
         end_stale(&data);
         let _ = std::fs::remove_file(data.join("ws.port"));
-        let output = || std::fs::File::create(&self.settings.log_file).map_or(Stdio::null(), Stdio::from);
+        // Why it ended (that it has no key, say) is told on its error output: both go to the one file.
+        let output = std::fs::File::create(&self.settings.log_file).ok();
+        let errors = output.as_ref().and_then(|file| file.try_clone().ok());
         let mut child = Command::new(&program)
             .args(["-n", &self.settings.device, "--ws", "127.0.0.1:0", "--initial-volume", "0", "--cache-size", "500", "--volume-normalization", NORMALIZATION])
             .arg("--data-dir")
@@ -526,8 +528,8 @@ impl Soloist {
             .arg("--cache-dir")
             .arg(self.settings.folder.join("cache"))
             .stdin(Stdio::null())
-            .stdout(output())
-            .stderr(Stdio::null())
+            .stdout(output.map_or(Stdio::null(), Stdio::from))
+            .stderr(errors.map_or(Stdio::null(), Stdio::from))
             .creation_flags(NO_WINDOW)
             .spawn()
             .map_err(|error| Link::Down(format!("cannot start {}: {error}", program.display())))?;
@@ -1024,5 +1026,24 @@ mod tests {
         assert_eq!((pick.came("a", 0.0, 0.0), pick.came("a", 1400.0, 1400.0), pick.came("a", 5000.0, 5000.0)), (Came::Nothing, Came::Nothing, Came::Nothing));
         // Then Spotify's own start comes and would begin it anew.
         assert_eq!(pick.came("a", 0.0, 6400.0), Came::Again);
+    }
+
+    /// With SOLOIST_TEST_FOLDER: a folder with bin\soloist.exe in it that was never given a key.
+    #[test]
+    #[ignore = "needs the player's program"]
+    fn a_player_without_a_key_is_known_as_one() {
+        let folder = PathBuf::from(std::env::var("SOLOIST_TEST_FOLDER").unwrap());
+        let soloist = Soloist::new(Settings { log_file: folder.join("test.log"), folder, device: "test".into(), start: String::new(), volume: 0 }, |_| {});
+        let stop = AtomicBool::new(false);
+        let link = std::thread::scope(|scope| {
+            scope.spawn(|| soloist.run(&stop));
+            let since = Instant::now();
+            while matches!(soloist.link(), Link::Starting) && since.elapsed().as_secs() < 20 {
+                std::thread::sleep(TICK);
+            }
+            stop.store(true, Ordering::SeqCst);
+            soloist.link()
+        });
+        assert_eq!(link, Link::NeedsKey);
     }
 }
