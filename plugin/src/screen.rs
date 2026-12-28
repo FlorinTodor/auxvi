@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 
-use crate::browse::{Browser, COLUMNS, Detail, GRID_ROWS, HOME, Kind, LIST_ROWS, SETTINGS, SHELF, Shelf, TABS, TILE_COLUMNS, home, kind_of, shelf_of};
+use crate::browse::{Browser, COLUMNS, Detail, GRID_ROWS, HOME, Kind, LIST_ROWS, MORE_FROM, SETTINGS, Shelf, TABS, TILE_COLUMNS, home, kind_of, shelf_of};
 use crate::check::At;
 use crate::covers::Covers;
 use crate::cues;
@@ -33,6 +33,11 @@ pub(crate) mod tube_view;
 pub mod choose_view;
 #[path = "screen_rest.rs"]
 mod rest;
+#[path = "controls_view.rs"]
+mod controls_view;
+#[path = "widget_view.rs"]
+mod widget_view;
+pub use widget_view::ELSEWHERE as WIDGET_ELSEWHERE;
 
 /// The screen as it is laid out here; the game stretches it over its own.
 pub const WIDTH: f32 = 1920.0;
@@ -52,12 +57,19 @@ const AMBER: Color = [255, 176, 32, 255];
 const FOCUS: Color = [255, 255, 255, 40];
 
 /// The panel on the screen, under the radio menu's tiles and its line of text.
-const PANEL_AT: [f32; 2] = [180.0, 296.0];
+/// It ends left of the game's own window about the car, which lies over whatever is at the right of `CAR_WINDOW`.
+const PANEL_AT: [f32; 2] = [36.0, 296.0];
+/// The panel is painted larger than it is shown: this much of it.
+const SHOWN: f32 = 0.9;
+#[cfg(test)]
+const CAR_WINDOW: f32 = 1456.0;
 pub(crate) const PANEL: [u32; 2] = [1560, 756];
 /// What is playing, on the left: the block the listener can be on, and the cover in it.
 /// It begins under the row of chips (`modes`); under it is the strip of what comes next (`queue`).
 pub(crate) const NOW: [i32; 4] = [16, 70, 348, 520];
-const NOW_COVER: u32 = 316;
+const NOW_COVER: u32 = 232;
+/// The line of how far the song is, under the cover and its two lines of text.
+const BAR_UNDER: i32 = 76;
 const NOW_PAD: i32 = 16;
 /// The library, on the right.
 pub(crate) const LEFT: i32 = 388;
@@ -83,9 +95,14 @@ const TILE_GROUND: Color = [255, 255, 255, 26];
 /// The room under the tiles; a shelf's title, a cover of it with its two lines, the room under a shelf.
 const TILES_UNDER: i32 = 22;
 const SHELF_HEAD: i32 = 44;
-const SHELF_CARD: [i32; 2] = [184, 236];
-const SHELF_COVER: u32 = 168;
+const SHELF_CARD: [i32; 2] = [220, 284];
+const SHELF_COVER: u32 = 204;
 const SHELF_PAD: i32 = 8;
+/// The card of an episode to go on with: as wide as half the page, its cover at its left.
+const WIDE_CARD: [i32; 2] = [572, 156];
+const WIDE_COVER: u32 = 124;
+const WIDE_PAD: i32 = 16;
+const WIDE_DISC: i32 = 44;
 const SHELF_UNDER: i32 = 12;
 /// Home ends here; what goes on below thins out over the last of it.
 const VIEW_BOTTOM: i32 = HINTS_TOP - 6;
@@ -105,7 +122,7 @@ const PLAYING_TEXT: i32 = LEFT + PLAYING_COVER as i32 + 40;
 const PLAYING_BAR: i32 = PLAYING_TOP + PLAYING_COVER as i32 - 40;
 const PLAYING_FOOT: i32 = PLAYING_TOP + PLAYING_COVER as i32 + 76;
 /// The rows of the settings, under the tabs.
-const SETTING: i32 = 58;
+const SETTING: i32 = 53;
 const SWATCH: i32 = 26;
 
 /// The picture of small pieces the panel is put together with: a plain block, a rounded block and a
@@ -128,6 +145,12 @@ const COVERS_EVERY: Duration = Duration::from_millis(250);
 
 pub const PAGE: usize = 0;
 pub const PIECES: usize = 1;
+/// The small bar that stands under the radio menu until the listener goes in.
+pub const BAR: usize = 2;
+/// The sign of what plays over the game's map: let go and had back by itself, not with the panel.
+pub const WIDGET: usize = 3;
+/// How many of the layers are the panel's.
+pub const PANELS: usize = 3;
 
 /// A picture the game is to hold. `version` goes up when it was painted anew.
 pub struct Layer {
@@ -211,9 +234,18 @@ impl Hints {
 pub struct Screen {
     fonts: Fonts,
     covers: Arc<Covers>,
-    pub layers: [Layer; 2],
+    pub layers: [Layer; 4],
     /// What the panel was last painted for.
     painted_for: String,
+    /// And the bar.
+    /// The title in the bar: since when it is there, when it was last shown, and how wide it is when it is too long
+    /// for its place.
+    bar_song: String,
+    bar_since: Instant,
+    bar_at: Option<Instant>,
+    bar_title: f32,
+    bar_for: String,
+    widget: widget_view::Widget,
     covers_seen: u32,
     covers_at: Instant,
     /// The player's side as last read from Spotify: shuffle and repeat, what comes next, the devices.
@@ -223,9 +255,71 @@ pub struct Screen {
     pub stay: crate::stay::Foot,
     /// The lines of "Is it working?". Whoever shows the panel sets them before `panel` while the settings are in view.
     pub checks: Vec<crate::check::Line>,
+    /// Paints the page on a thread of its own. None: it is painted where it is asked for.
+    painter: Option<crate::brush::Painter>,
+    /// The page that is being painted is no longer wanted.
+    stale: bool,
+    /// What the page in view was last shown with: kept up while the next one is being painted.
+    shown: Vec<Sprite>,
 }
 
 impl Screen {
+    /// The page is painted on a thread of its own from here on, which `work` starts.
+    pub fn paint_apart(&mut self, work: impl FnOnce(Box<dyn FnOnce() + Send>)) {
+        self.painter = Some(crate::brush::Painter::new(work));
+    }
+
+    /// Another station's panel is next: nothing of this one's is shown for it.
+    pub fn anew(&mut self) {
+        self.painted_for.clear();
+        self.shown.clear();
+        self.stale = self.painting();
+    }
+
+    fn painting(&self) -> bool {
+        self.painter.as_ref().is_some_and(crate::brush::Painter::busy)
+    }
+
+    /// Before the page is painted: with a painter it is only noted what is to be.
+    fn begin(&self) {
+        if self.painter.is_some() {
+            crate::brush::note(&self.layers[PAGE].canvas);
+        }
+    }
+
+    /// And after.
+    fn finish(&mut self) {
+        let layer = &mut self.layers[PAGE];
+        if let (Some(painter), Some(strokes)) = (&mut self.painter, crate::brush::noted()) {
+            let blank = Canvas { width: layer.canvas.width, height: layer.canvas.height, pixels: Vec::new() };
+            let Err(canvas) = painter.begin(std::mem::replace(&mut layer.canvas, blank), strokes) else {
+                return;
+            };
+            layer.canvas = canvas;
+            self.painter = None;
+        }
+        self.layers[PAGE].version += 1;
+    }
+
+    /// Takes in the page the painter is done with.
+    fn collect(&mut self) {
+        match self.painter.as_mut().map(crate::brush::Painter::done) {
+            Some(Ok(Some(canvas))) => {
+                if std::mem::take(&mut self.stale) {
+                    self.painted_for.clear();
+                    return;
+                }
+                self.layers[PAGE].canvas = canvas;
+                self.layers[PAGE].version += 1;
+            }
+            Some(Err(())) => {
+                (self.painter, self.stale) = (None, false);
+                self.painted_for.clear();
+            }
+            _ => {}
+        }
+    }
+
     /// None when the PC has no font we know.
     pub fn new(covers: Arc<Covers>) -> Option<Screen> {
         let fonts = Fonts::load()?;
@@ -233,13 +327,15 @@ impl Screen {
         let mut pieces = layer("spotify_radio_pieces", PARTS[0], PARTS[1]);
         paint_pieces(&mut pieces.canvas, &fonts);
         pieces.version = 1;
-        Some(Screen { fonts, covers, layers: [layer("spotify_radio_panel", PANEL[0], PANEL[1]), pieces], painted_for: String::new(), covers_seen: 0, covers_at: Instant::now(), player: Arc::default(), stay: Default::default(), checks: Vec::new() })
+        // These two are painted on when they are first shown.
+        let unused = |name, [width, height]: [u32; 2]| Layer { name, canvas: Canvas { width, height, pixels: Vec::new() }, version: 0 };
+        Some(Screen { fonts, covers, layers: [layer("spotify_radio_panel", PANEL[0], PANEL[1]), pieces, unused("spotify_radio_bar", controls_view::BAR_SHEET), unused("spotify_radio_widget", widget_view::WIDGET_SIZE)], painted_for: String::new(), bar_for: String::new(), bar_song: String::new(), bar_since: Instant::now(), bar_at: None, bar_title: 0.0, widget: Default::default(), covers_seen: 0, covers_at: Instant::now(), player: Arc::default(), stay: Default::default(), checks: Vec::new(), painter: None, stale: false, shown: Vec::new() })
     }
 
     /// Covers that arrived are painted now and then, not one by one.
     fn covers_due(&mut self) -> bool {
         let version = self.covers.version();
-        if version == self.covers_seen || self.covers_at.elapsed() < COVERS_EVERY {
+        if self.painting() || version == self.covers_seen || self.covers_at.elapsed() < COVERS_EVERY {
             return false;
         }
         (self.covers_seen, self.covers_at) = (version, Instant::now());
@@ -248,7 +344,25 @@ impl Screen {
 
     /// The panel under the radio menu. Moving within what is in view paints nothing anew. `lines` are the
     /// rows of the settings, needed while those are in view.
+    ///
+    /// With a painter (`paint_apart`) the page before it stays as it was until the new one is painted, a frame or
+    /// two; nothing is given while there is none yet.
     pub fn panel(&mut self, browser: &Browser, library: &Library, now: &Now, hints: &Hints, lines: &[Line], look: Look) -> Vec<Sprite> {
+        self.collect();
+        if self.painting() {
+            return self.shown.clone();
+        }
+        let sprites = self.page(browser, library, now, hints, lines, look);
+        if self.painting() {
+            return self.shown.clone();
+        }
+        if self.painter.is_some() {
+            self.shown.clone_from(&sprites);
+        }
+        sprites
+    }
+
+    fn page(&mut self, browser: &Browser, library: &Library, now: &Now, hints: &Hints, lines: &[Line], look: Look) -> Vec<Sprite> {
         if let Some(at) = browser.choosing {
             return choose_view::panel(self, at, hints, look, browser.first_choice);
         }
@@ -256,6 +370,7 @@ impl Screen {
             return tube_view::panel(self, browser, library, now, hints, lines, look);
         }
         let accent = look.accent;
+        let pad = self.stay.pad();
         let settings = browser.tab == SETTINGS && browser.detail.is_none();
         let at_home = browser.tab == HOME && browser.detail.is_none();
         // On the search: what was found for the words as they stand (asked for when it is time).
@@ -268,22 +383,25 @@ impl Screen {
         // On Home: the part the listener is in, which one of it they are on, and how far that scrolls the page.
         let (on_shelf, on_slot) = shelf_of(&shelves, browser.at().min(cards.len().saturating_sub(1)));
         let scroll = scrolled(&shelves, on_shelf);
+        let slide = shelves.get(on_shelf).map_or(0, |shelf| slid(shelf, on_slot));
         let listing = browser.detail.as_ref().map(|detail| library.get(&detail.source));
         let view = match (&browser.detail, &listing) {
             (Some(detail), Some(listing)) => format!("{:?} {} {} {}", detail.source, detail.first, listing.rows.len(), listing.done),
             _ if settings => format!("{lines:?} {:?} {:?}", self.checks, browser.check),
             _ if sought.is_some() => sought.as_ref().map(|(found, state)| search_view::painted_for(browser, found, state)).unwrap_or_default(),
-            _ if at_home => format!("home {scroll} {}", library.lacks_recent()),
+            _ if at_home => format!("home {scroll} {on_shelf} {slide} {}", library.lacks_recent()),
             _ => format!("{} {} {}", browser.tab, browser.first_row(), cards.len()),
         };
         // The devices' page, and whether the listener is on a song that a long press would queue.
         let (on_devices, on_song) = (browser.device.is_some(), crate::queue::song_on(browser, library).is_some());
-        let painted_for = format!("{view} {} {} {:?} {} {} {} {} {:?} {playing_page} {hints:?} {accent:?} {} {on_devices} {on_song} {:?} {}", settings && !browser.on_now, library.version(), (&now.uri, &now.by), now.paused, now.shuffle, now.cover, now.episode, now.app, self.player.version, self.stay, crate::grid::back_word(browser));
+        let painted_for = format!("{view} {} {} {:?} {} {} {} {} {:?} {playing_page} {hints:?} {accent:?} {} {on_devices} {on_song} {:?} {} {}", settings && !browser.on_now, library.version(), (&now.uri, &now.by), now.paused, now.shuffle, now.cover, now.episode, now.app, self.player.version, self.stay, crate::grid::back_word(browser, pad), now.volume);
         if painted_for != self.painted_for || fresh {
             self.painted_for = painted_for;
-            let Layer { canvas, version, .. } = &mut self.layers[PAGE];
+            self.begin();
+            let canvas = &mut self.layers[PAGE].canvas;
             canvas.clear();
-            paint_now(canvas, &self.fonts, &self.covers, now, accent);
+            paint_now(canvas, &self.fonts, &self.covers, now);
+            controls_view::paint(canvas, &self.fonts, now, &controls_view::keys(pad, hints));
             crate::modes::paint(canvas, &self.fonts, &self.player, accent);
             crate::queue::paint_strip(canvas, &self.fonts, &self.covers, &self.player);
             match (&browser.detail, &listing) {
@@ -299,7 +417,7 @@ impl Screen {
                     } else if playing_page && !now.cover.is_empty() {
                         paint_wash(canvas, &self.covers, &Entry { image: now.cover.clone(), ..Entry::default() }, NOW_COVER);
                     }
-                    paint_tabs(canvas, &self.fonts, browser.kinds, browser.tab, accent);
+                    paint_tabs(canvas, &self.fonts, browser.kinds, browser.tab, accent, pad);
                     if settings {
                         paint_settings(canvas, &self.fonts, lines, accent, setting_rect);
                         check_view::paint_chip(canvas, &self.fonts, &self.checks);
@@ -308,7 +426,7 @@ impl Screen {
                     } else if playing_page {
                         paint_playing(canvas, &self.fonts, &self.covers, now, accent, &hints.pause);
                     } else if at_home {
-                        paint_home(canvas, &self.fonts, &self.covers, &shelves, scroll, library);
+                        paint_home(canvas, &self.fonts, &self.covers, &shelves, scroll, (on_shelf, slide), library);
                     } else {
                         paint_grid(canvas, &self.fonts, &self.covers, browser, &cards, library);
                     }
@@ -319,11 +437,10 @@ impl Screen {
                 At::Page => "Done",
                 At::Elsewhere => if settings && !browser.on_now { "Change" } else { "Select" },
             };
-            stay_view::paint(canvas, &self.fonts, &self.stay, hints, take, crate::grid::back_word(browser), now.episode, on_song);
-            *version += 1;
+            stay_view::paint(canvas, &self.fonts, &self.stay, hints, take, crate::grid::back_word(browser, pad), now.episode, on_song);
+            self.finish();
         }
 
-        let on_screen = |[x, y, w, h]: [f32; 4]| [PANEL_AT[0] + x, PANEL_AT[1] + y, w, h];
         let mut sprites = nine(ROUND_AT, on_screen([0.0, 0.0, PANEL[0] as f32, PANEL[1] as f32]), [GROUND[0], GROUND[1], GROUND[2], look.ground]);
         let mut over = Vec::new();
         if matches!(self.stay, crate::stay::Foot::Peek { .. }) {
@@ -343,7 +460,7 @@ impl Screen {
             sprites.extend(nine(ROUND_AT, on_screen(NOW.map(|value| value as f32)), FOCUS));
         } else if browser.tabs && browser.detail.is_none() {
             // On the row of kinds, where the D-pad changes the kind.
-            over.extend(nine(RING_AT, on_screen(grown(tab_rect(&self.fonts, browser.kinds, browser.tab), 5)), WHITE));
+            over.extend(nine(RING_AT, on_screen(grown(tab_rect(&self.fonts, browser.kinds, browser.tab, pad), 5)), WHITE));
         } else {
             match &browser.detail {
                 Some(detail) => match detail.button {
@@ -360,11 +477,9 @@ impl Screen {
                 }
                 None if settings && !lines.is_empty() => sprites.extend(nine(ROUND_AT, on_screen(setting_rect(browser.setting.min(lines.len() - 1))), FOCUS)),
                 None if at_home && !cards.is_empty() => {
-                    let [x, y, w, h] = home_rect(&shelves, on_shelf, on_slot, scroll);
+                    let [x, y, w, h] = home_rect(&shelves, on_shelf, on_slot - slide, scroll);
                     sprites.extend(nine(ROUND_AT, on_screen([x, y, w, h]), FOCUS));
-                    // At a tile's right end; at the foot of a cover.
-                    let (pad, cover) = (SHELF_PAD as f32, SHELF_COVER as f32);
-                    over.push(disc(on_screen(if shelves[on_shelf].title.is_empty() { [x + w - 52.0, y + (h - 40.0) / 2.0, 40.0, 40.0] } else { [x + pad + cover - 52.0, y + pad + cover - 52.0, 44.0, 44.0] }), accent));
+                    over.push(disc(on_screen(home_disc(&shelves[on_shelf], [x, y, w, h])), accent));
                 }
                 None if !cards.is_empty() => {
                     let [x, y, w, h] = card_rect(browser.at().min(cards.len() - 1) - browser.first_row() * COLUMNS);
@@ -377,7 +492,7 @@ impl Screen {
         sprites.push(whole(PAGE, on_screen([0.0, 0.0, PANEL[0] as f32, PANEL[1] as f32])));
         sprites.extend(over);
         if !now.uri.is_empty() {
-            let [x, y, w, _] = on_screen([(NOW[0] + NOW_PAD) as f32, (NOW[1] + NOW_PAD + NOW_COVER as i32 + 104) as f32, NOW_COVER as f32, 0.0]);
+            let [x, y, w, _] = on_screen([(NOW[0] + NOW_PAD) as f32, (NOW[1] + NOW_PAD + NOW_COVER as i32 + BAR_UNDER) as f32, (NOW[2] - 2 * NOW_PAD) as f32, 0.0]);
             sprites.extend(progress(now, [x, y, w], accent));
             // Not over the devices' page, which then lies where the large one would be.
             if playing_page && !on_devices {
@@ -389,14 +504,19 @@ impl Screen {
     }
 }
 
+/// Where a piece of the panel is on the screen.
+fn on_screen([x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    [PANEL_AT[0] + x * SHOWN, PANEL_AT[1] + y * SHOWN, w * SHOWN, h * SHOWN]
+}
+
 /// The bar of how far the song is, with its two clocks under its ends.
 fn progress(now: &Now, [x, y, width]: [f32; 3], accent: Color) -> Vec<Sprite> {
     let done = if now.length > 0.0 { (now.seconds / now.length).clamp(0.0, 1.0) as f32 } else { 0.0 };
     let mut sprites = vec![block([x, y, width, 4.0], [90, 90, 90, 255]), block([x, y, width * done, 4.0], accent)];
     sprites.extend(nine(ROUND_AT, [x + width * done - 6.0, y - 4.0, 12.0, 12.0], WHITE));
     let (elapsed, length) = (clock(now.seconds), clock(now.length));
-    sprites.extend(digits(&elapsed, x, y + 12.0));
-    sprites.extend(digits(&length, x + width - length.len() as f32 * DIGIT[0], y + 12.0));
+    sprites.extend(digits(&elapsed, x, y + 12.0 * SHOWN));
+    sprites.extend(digits(&length, x + width - length.len() as f32 * DIGIT[0] * SHOWN, y + 12.0 * SHOWN));
     sprites
 }
 
@@ -406,7 +526,7 @@ fn digits(text: &str, x: f32, y: f32) -> Vec<Sprite> {
         .filter_map(|(at, letter)| {
             let cell = DIGIT_LETTERS.find(letter)? as f32;
             let (left, top) = (DIGITS_AT[0] + cell * DIGIT[0], DIGITS_AT[1]);
-            Some(Sprite { layer: PIECES, area: [x + at as f32 * DIGIT[0], y, DIGIT[0], DIGIT[1]], color: GREY, part: part(PIECES_SIZE, [left, top, DIGIT[0], DIGIT[1]]) })
+            Some(Sprite { layer: PIECES, area: [x + at as f32 * DIGIT[0] * SHOWN, y, DIGIT[0] * SHOWN, DIGIT[1] * SHOWN], color: GREY, part: part(PIECES_SIZE, [left, top, DIGIT[0], DIGIT[1]]) })
         })
         .collect()
 }
@@ -415,6 +535,17 @@ const PIECES_SIZE: [f32; 2] = [PARTS[0] as f32, PARTS[1] as f32];
 
 fn part([width, height]: [f32; 2], [x, y, w, h]: [f32; 4]) -> [f32; 4] {
     [x / width, y / height, (x + w) / width, (y + h) / height]
+}
+
+/// How far a text that is `over` pixels too long for its place is slid to the left after `shown`: it rests, goes to
+/// its end, rests, and goes back.
+fn slide(over: f32, shown: Duration) -> f32 {
+    const RESTS: f32 = 2.5;
+    const PACE: f32 = 60.0;
+    let goes = (over / PACE).max(0.1);
+    let at = shown.as_secs_f32() % (2.0 * (RESTS + goes));
+    let there = if at < RESTS { 0.0 } else if at < RESTS + goes { (at - RESTS) / goes } else if at < 2.0 * RESTS + goes { 1.0 } else { 1.0 - (at - 2.0 * RESTS - goes) / goes };
+    (over * there).round()
 }
 
 fn whole(layer: usize, area: [f32; 4]) -> Sprite {
@@ -482,8 +613,12 @@ fn shelf_height(shelf: &Shelf) -> i32 {
         let rows = shelf.cards.len().div_ceil(TILE_COLUMNS) as i32;
         rows * TILE[1] + (rows - 1).max(0) * TILE_GAP[1] + TILES_UNDER
     } else {
-        SHELF_HEAD + SHELF_CARD[1] + SHELF_UNDER
+        SHELF_HEAD + card_size(shelf)[1] + SHELF_UNDER
     }
+}
+
+fn card_size(shelf: &Shelf) -> [i32; 2] {
+    if shelf.wide() { WIDE_CARD } else { SHELF_CARD }
 }
 
 /// Where each part of Home begins, down the page from its top.
@@ -497,21 +632,49 @@ fn shelf_tops(shelves: &[Shelf]) -> Vec<i32> {
     shelves.iter().map(&mut begins).collect()
 }
 
-/// How far down Home is scrolled with the listener in the part numbered `on`: the part before it leads
-/// the view, so that where they came from stays in sight.
-fn scrolled(shelves: &[Shelf], on: usize) -> i32 {
-    shelf_tops(shelves).get(on.saturating_sub(1)).copied().unwrap_or(0)
+/// The part of Home that is the first in view with the listener in the one numbered `on`: the earliest with which
+/// theirs is still whole, so that where they came from stays in sight where there is room.
+pub fn leads(shelves: &[Shelf], on: usize) -> usize {
+    let tops = shelf_tops(shelves);
+    let Some(theirs) = tops.get(on) else {
+        return 0;
+    };
+    let foot = theirs + shelf_height(&shelves[on]) - SHELF_UNDER;
+    tops[..on].iter().position(|top| foot - top <= VIEW_BOTTOM - GRID_TOP).unwrap_or(on)
 }
 
-/// Where the card numbered `slot` of the part numbered `shelf` of Home is in the panel.
+/// How far down Home is scrolled with the listener in the part numbered `on`.
+fn scrolled(shelves: &[Shelf], on: usize) -> i32 {
+    shelf_tops(shelves).get(leads(shelves, on)).copied().unwrap_or(0)
+}
+
+/// How many cards of the part have slid out at the left, with the listener on the one numbered `slot`.
+fn slid(shelf: &Shelf, slot: usize) -> usize {
+    if shelf.title.is_empty() { 0 } else { (slot + 1).saturating_sub(shelf.seen()) }
+}
+
+/// Where the card numbered `slot` of those in view of the part numbered `shelf` of Home is in the panel.
 fn home_rect(shelves: &[Shelf], shelf: usize, slot: usize, scroll: i32) -> [f32; 4] {
     let top = GRID_TOP + shelf_tops(shelves)[shelf] - scroll;
     if shelves[shelf].title.is_empty() {
         let (column, row) = ((slot % TILE_COLUMNS) as i32, (slot / TILE_COLUMNS) as i32);
         [(LEFT + column * (TILE[0] + TILE_GAP[0])) as f32, (top + row * (TILE[1] + TILE_GAP[1])) as f32, TILE[0] as f32, TILE[1] as f32]
     } else {
-        let step = (RIGHT - LEFT - SHELF_CARD[0]) as f32 / (SHELF - 1) as f32;
-        [LEFT as f32 + (slot as f32 * step).round(), (top + SHELF_HEAD) as f32, SHELF_CARD[0] as f32, SHELF_CARD[1] as f32]
+        let [wide, tall] = card_size(&shelves[shelf]);
+        let step = (RIGHT - LEFT - wide) as f32 / (shelves[shelf].seen() - 1) as f32;
+        [LEFT as f32 + (slot as f32 * step).round(), (top + SHELF_HEAD) as f32, wide as f32, tall as f32]
+    }
+}
+
+/// Where the play button of a card of Home is, on the card at `area`: at a tile's right end, at the foot of a cover.
+fn home_disc(shelf: &Shelf, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    let (pad, cover, side) = (SHELF_PAD as f32, SHELF_COVER as f32, WIDE_DISC as f32);
+    if shelf.title.is_empty() {
+        [x + w - 52.0, y + (h - 40.0) / 2.0, 40.0, 40.0]
+    } else if shelf.wide() {
+        [x + w - side - 12.0, y + h - side - 12.0, side, side]
+    } else {
+        [x + pad + cover - 52.0, y + pad + cover - 52.0, side, side]
     }
 }
 
@@ -524,10 +687,12 @@ fn row_rect(slot: usize) -> [f32; 4] {
     [LEFT as f32, (LIST_TOP + slot as i32 * ROW) as f32, (RIGHT - LEFT) as f32, (ROW - 4) as f32]
 }
 
-fn tab_rect(fonts: &Fonts, kinds: &[usize], tab: usize) -> [f32; 4] {
+/// `pad`: LB stands before the first of them.
+fn tab_rect(fonts: &Fonts, kinds: &[usize], tab: usize, pad: bool) -> [f32; 4] {
+    let shift = if pad { controls_view::tab_shift(fonts) } else { 0.0 };
     let wide = |name: &str| fonts.width(Face::Bold, 19.0, name).round() + 44.0;
     let x: f32 = kinds.iter().take_while(|kind| **kind != tab).map(|kind| wide(TABS[*kind]) + 10.0).sum();
-    [LEFT as f32 + x, TAB_TOP as f32, wide(TABS[tab]), TAB_HEIGHT as f32]
+    [LEFT as f32 + shift + x, TAB_TOP as f32, wide(TABS[tab]), TAB_HEIGHT as f32]
 }
 
 /// Play (0) and Shuffle (1), at the right of what was opened.
@@ -541,13 +706,15 @@ fn rect(area: [f32; 4]) -> [i32; 4] {
 
 /// What is playing: its cover, its name, who it is by, and whether it is paused or shuffled. The bar of
 /// how far it is and the clocks are sprites laid over this.
-fn paint_now(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now, accent: Color) {
+fn paint_now(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now) {
     let (x, y) = (NOW[0] + NOW_PAD, NOW[1] + NOW_PAD);
-    let (left, room) = (x as f32, NOW_COVER as f32);
+    let (left, room) = (x as f32, (NOW[2] - 2 * NOW_PAD) as f32);
     let under = (y + NOW_COVER as i32) as f32;
+    // In the middle of its block.
+    let x = x + (NOW[2] - 2 * NOW_PAD - NOW_COVER as i32) / 2;
     if now.uri.is_empty() {
         canvas.round([x, y, NOW_COVER as i32, NOW_COVER as i32], 10.0, NO_COVER);
-        sign(canvas, now.app, left + (room - 120.0) / 2.0, y as f32 + (room - 120.0) / 2.0, 120.0);
+        sign(canvas, now.app, left + (room - 110.0) / 2.0, y as f32 + (NOW_COVER as f32 - 110.0) / 2.0, 110.0);
         let (what, how) = match now.app {
             App::NotUsed => ("Nothing is playing", "Pick something on the right"),
             App::Open if crate::free::chosen() => ("Nothing is playing", "Pick a playlist on the right"),
@@ -556,15 +723,14 @@ fn paint_now(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now, acc
             App::WindowOpen => ("Nothing is playing", "Play something in its window"),
             App::WindowClosed => ("YouTube Music is not open", "Its window opens from here"),
         };
-        canvas.text(fonts, Face::Bold, 24.0, left, under + 40.0, WHITE, what);
-        canvas.text(fonts, Face::Regular, 18.0, left, under + 70.0, GREY, how);
+        canvas.text(fonts, Face::Bold, 24.0, left, under + 34.0, WHITE, what);
+        canvas.text(fonts, Face::Regular, 18.0, left, under + 60.0, GREY, how);
         return;
     }
     let playing = Entry { image: now.cover.clone(), ..Entry::default() };
     cover(canvas, covers, &playing, x, y, NOW_COVER, 10.0);
-    canvas.text_in(fonts, Face::Bold, 24.0, left, under + 40.0, room, WHITE, &cues::clean(&now.title));
-    canvas.text_in(fonts, Face::Regular, 18.0, left, under + 70.0, room, GREY, &cues::clean(&now.by));
-    canvas.text_mid(fonts, Face::Bold, 17.0, left + room / 2.0, under + 170.0, if now.paused { WHITE } else { accent }, state_of(now));
+    canvas.text_in(fonts, Face::Bold, 24.0, left, under + 34.0, room, WHITE, &cues::clean(&now.title));
+    canvas.text_in(fonts, Face::Regular, 18.0, left, under + 60.0, room, GREY, &cues::clean(&now.by));
 }
 
 /// Whether what plays is paused or shuffled, in a word or two; nothing when it just plays.
@@ -617,9 +783,12 @@ fn paint_playing(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now,
 }
 
 /// The kinds along the top, the one in view filled.
-fn paint_tabs(canvas: &mut Canvas, fonts: &Fonts, kinds: &[usize], chosen: usize, accent: Color) {
+fn paint_tabs(canvas: &mut Canvas, fonts: &Fonts, kinds: &[usize], chosen: usize, accent: Color, pad: bool) {
+    if pad {
+        controls_view::tab_keys(canvas, fonts, kinds);
+    }
     for (tab, name) in kinds.iter().map(|kind| (*kind, TABS[*kind])) {
-        let area = tab_rect(fonts, kinds, tab);
+        let area = tab_rect(fonts, kinds, tab, pad);
         canvas.round(rect(area), TAB_HEIGHT as f32 / 2.0, if tab == chosen { accent } else { CHIP });
         canvas.text_mid(fonts, Face::Bold, 19.0, area[0] + area[2] / 2.0, area[1] + 27.0, if tab == chosen { BLACK } else { WHITE }, name);
     }
@@ -631,7 +800,7 @@ fn paint_settings(canvas: &mut Canvas, fonts: &Fonts, lines: &[Line], accent: Co
         let [x, y, w, h] = rect(place(slot));
         let (left, right, middle) = ((x + 22) as f32, (x + w - 22) as f32, y + h / 2);
         // Its two lines stand in the middle of it.
-        let first = middle - 3;
+        let first = middle - 4;
         canvas.text(fonts, Face::Bold, 20.0, left, first as f32, WHITE, &line.title);
         let mut room = w as f32 - 44.0;
         match &line.value {
@@ -699,6 +868,12 @@ fn paint_wash(canvas: &mut Canvas, covers: &Covers, of: &Entry, size: u32) {
 
 /// The line under a card's name: what it is, and who it is by.
 pub(crate) fn card_under(card: &Entry) -> String {
+    if is_artist(&card.uri) {
+        return "Artist".into();
+    }
+    if card.uri.contains(":episode:") {
+        return card.by.clone();
+    }
     match kind_of(&card.uri) {
         Kind::Liked => "Playlist".to_string(),
         Kind::Playlist if card.by.is_empty() => "Playlist".to_string(),
@@ -715,10 +890,11 @@ fn paint_nothing(canvas: &mut Canvas, fonts: &Fonts, library: &Library) {
 }
 
 /// Home, as Spotify's own is laid out: tiles of what was played lately, then shelves of covers under their
-/// titles. `scroll` is how far down the page the view begins; a part that goes on below it thins out.
-fn paint_home(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, shelves: &[Shelf], scroll: i32, library: &Library) {
+/// titles. `scroll` is how far down the page the view begins; a part that goes on below it thins out. `slide`: the part the
+/// listener is in, and how many of its cards have slid out at the left.
+fn paint_home(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, shelves: &[Shelf], scroll: i32, slide: (usize, usize), library: &Library) {
     if library.lacks_recent() {
-        let words = "Log in once more in Settings to see what you played lately";
+        let words = "Log in again in Settings for what you played lately";
         canvas.text(fonts, Face::Regular, 16.0, RIGHT as f32 - fonts.width(Face::Regular, 16.0, words), (TAB_TOP + 26) as f32, GREY, words);
     }
     if shelves.is_empty() {
@@ -734,21 +910,30 @@ fn paint_home(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, shelves: &[Sh
         if top >= VIEW_BOTTOM {
             break;
         }
+        let gone = if slide.0 == number { slide.1 } else { 0 };
+        let seen = if shelf.title.is_empty() { shelf.cards.len() } else { shelf.seen() };
         if !shelf.title.is_empty() {
-            canvas.text(fonts, Face::Bold, 24.0, LEFT as f32, (top + 30) as f32, WHITE, shelf.title);
+            paint_shelf_title(canvas, fonts, covers, shelves, shelf.title, top);
+            if shelf.cards.len() > seen {
+                let words = format!("{} - {} of {}", gone + 1, gone + seen, shelf.cards.len());
+                canvas.text(fonts, Face::Regular, 15.0, RIGHT as f32 - 8.0 - fonts.width(Face::Regular, 15.0, &words), (top + 30) as f32, GREY, &words);
+            }
         }
-        for (slot, card) in shelf.cards.iter().enumerate() {
+        for (slot, card) in shelf.cards.iter().skip(gone).take(seen).enumerate() {
             let [x, y, w, h] = rect(home_rect(shelves, number, slot, scroll));
             if shelf.title.is_empty() {
                 canvas.round([x, y, w, h], 6.0, TILE_GROUND);
                 cover(canvas, covers, &small(card), x, y, h as u32, 6.0);
                 canvas.text_in(fonts, Face::Bold, 17.0, (x + h + 14) as f32, (y + 38) as f32, (w - h - 26) as f32, WHITE, &cues::clean(&card.title));
+            } else if shelf.wide() {
+                paint_wide(canvas, fonts, covers, card, [x, y, w, h]);
             } else {
-                let (left, under) = (x + SHELF_PAD, y + SHELF_PAD + SHELF_COVER as i32);
-                cover(canvas, covers, card, left, y + SHELF_PAD, SHELF_COVER, 6.0);
-                canvas.text_in(fonts, Face::Bold, 16.0, left as f32, (under + 25) as f32, SHELF_COVER as f32, WHITE, &cues::clean(&card.title));
-                canvas.text_in(fonts, Face::Regular, 14.0, left as f32, (under + 45) as f32, SHELF_COVER as f32, GREY, &cues::clean(&card_under(card)));
+                paint_card(canvas, fonts, covers, card, x + SHELF_PAD, y + SHELF_PAD);
             }
+        }
+        // The one that slides in next has its cover by then.
+        if let Some(next) = shelf.cards.get(gone + seen).filter(|next| !next.image.is_empty() && slide.0 == number) {
+            covers.get(&next.image, if shelf.wide() { WIDE_COVER } else { SHELF_COVER });
         }
         let foot = top + shelf_height(shelf);
         if foot > VIEW_BOTTOM {
@@ -757,6 +942,77 @@ fn paint_home(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, shelves: &[Sh
         }
     }
     canvas.erase([across[0], VIEW_BOTTOM, across[1], PANEL[1] as i32 - VIEW_BOTTOM]);
+}
+
+/// The title of a row of Home; that of one artist's releases has their face before it, where it is known.
+fn paint_shelf_title(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, shelves: &[Shelf], title: &str, top: i32) {
+    let artist = title.strip_prefix(MORE_FROM).and_then(|name| shelves.iter().flat_map(|shelf| &shelf.cards).find(|card| is_artist(&card.uri) && card.title == name));
+    let Some(artist) = artist else {
+        canvas.text(fonts, Face::Bold, 25.0, (LEFT + SHELF_PAD) as f32, (top + 31) as f32, WHITE, title);
+        return;
+    };
+    let (left, side) = (LEFT + SHELF_PAD, 40);
+    cover(canvas, covers, &small(artist), left, top, side as u32, side as f32 / 2.0);
+    let text = (left + side + 12) as f32;
+    canvas.text(fonts, Face::Regular, 14.0, text, (top + 13) as f32, GREY, MORE_FROM.trim_end());
+    canvas.text(fonts, Face::Bold, 23.0, text, (top + 36) as f32, WHITE, &cues::clean(&artist.title));
+}
+
+fn is_artist(uri: &str) -> bool {
+    uri.contains(":artist:")
+}
+
+/// A cover of Home with its words, `x` and `y` being the cover's corner: an artist is round, with the name in the middle.
+fn paint_card(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, card: &Entry, x: i32, y: i32) {
+    let (room, under) = (SHELF_COVER as f32, y + SHELF_COVER as i32);
+    let title = cues::clean(&card.title);
+    if is_artist(&card.uri) {
+        cover(canvas, covers, card, x, y, SHELF_COVER, room / 2.0);
+        let middle = x as f32 + room / 2.0;
+        canvas.text_mid(fonts, Face::Bold, 18.0, middle, (under + 28) as f32, WHITE, &fonts.fit(Face::Bold, 18.0, &title, room));
+        return canvas.text_mid(fonts, Face::Regular, 15.0, middle, (under + 50) as f32, GREY, "Artist");
+    }
+    cover(canvas, covers, card, x, y, SHELF_COVER, 8.0);
+    canvas.text_in(fonts, Face::Bold, 18.0, x as f32, (under + 28) as f32, room, WHITE, &title);
+    canvas.text_in(fonts, Face::Regular, 15.0, x as f32, (under + 50) as f32, room, GREY, &cues::clean(&card_under(card)));
+}
+
+/// An episode to go on with: its cover, its name, the show and how long it still is, and what it is about.
+fn paint_wide(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, card: &Entry, area: [i32; 4]) {
+    let [x, y, w, _] = area;
+    canvas.round(area, 10.0, TILE_GROUND);
+    cover(canvas, covers, card, x + WIDE_PAD, y + WIDE_PAD, WIDE_COVER, 6.0);
+    let left = (x + 2 * WIDE_PAD + WIDE_COVER as i32) as f32;
+    let room = (x + w - WIDE_PAD) as f32 - left;
+    canvas.text_in(fonts, Face::Bold, 18.0, left, (y + 34) as f32, room, WHITE, &cues::clean(&card.title));
+    let minutes = (card.seconds * (1.0 - card.heard) / 60.0).ceil() as u64;
+    let long = if minutes == 0 { String::new() } else { format!(" \u{2022} {minutes} min{}", if card.heard > 0.0 { " left" } else { "" }) };
+    canvas.text_in(fonts, Face::Regular, 15.0, left, (y + 57) as f32, room, GREY, &cues::clean(&format!("{}{long}", card.by)));
+    // Its two lines end before the play button.
+    let room = room - WIDE_DISC as f32 - 12.0;
+    let about = cues::clean(&card.about);
+    let mut first = String::new();
+    let mut rest = about.split(' ');
+    let mut over = None;
+    for word in rest.by_ref() {
+        let longer = if first.is_empty() { word.to_string() } else { format!("{first} {word}") };
+        if fonts.width(Face::Regular, 15.0, &longer) > room {
+            over = Some(word);
+            break;
+        }
+        first = longer;
+    }
+    let second = over.into_iter().chain(rest).collect::<Vec<_>>().join(" ");
+    canvas.text(fonts, Face::Regular, 15.0, left, (y + 88) as f32, GREY, &first);
+    canvas.text_in(fonts, Face::Regular, 15.0, left, (y + 108) as f32, room, GREY, &second);
+    if card.heard > 0.0 {
+        let bar = [left as i32, y + 128, room as i32, 4];
+        canvas.round(bar, 2.0, [255, 255, 255, 60]);
+        canvas.round([bar[0], bar[1], ((bar[2] as f64 * card.heard) as i32).max(4), 4], 2.0, WHITE);
+    }
+    let [dx, dy, side, _] = [x + w - WIDE_DISC - 12, y + WIDE_CARD[1] - WIDE_DISC - 12, WIDE_DISC, 0].map(|value| value as f32);
+    canvas.circle(dx + side / 2.0, dy + side / 2.0, side / 2.0, WHITE);
+    canvas.play_sign(dx + side / 2.0 - 7.0, dy + side / 2.0 - 8.0, 16.0, BLACK);
 }
 
 fn paint_grid(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, browser: &Browser, cards: &[Entry], library: &Library) {
@@ -853,6 +1109,7 @@ fn paint_detail(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, detail: &De
 
 /// A button of the pad as a coloured disc with its letter, or a key as a small plate with its name.
 fn key(canvas: &mut Canvas, fonts: &Fonts, name: &str, x: f32, y: f32) {
+    let name = crate::sony::name(name);
     if is_sign(name) {
         canvas.circle(x + 13.0, y + 13.0, 13.0, [20, 20, 24, 255]);
         return canvas.pad_sign(name, x + 13.0, y + 13.0);
@@ -883,6 +1140,7 @@ fn is_sign(name: &str) -> bool {
 }
 
 fn key_width(fonts: &Fonts, name: &str) -> f32 {
+    let name = crate::sony::name(name);
     if is_sign(name) || matches!(name, "A" | "B" | "X" | "Y") { 26.0 } else { (fonts.width(Face::Bold, 15.0, name) + 16.0).round() }
 }
 
@@ -949,6 +1207,9 @@ fn drawn_once(key: (&'static str, u32), draw: impl FnOnce() -> RgbaImage) -> Arc
 
 /// The station's own sign, or with the YouTube Music window as its source that one's.
 pub(crate) fn sign(canvas: &mut Canvas, app: App, x: f32, y: f32, size: f32) {
+    if crate::local::chosen() {
+        return crate::local::draw_sign(canvas, x, y, size);
+    }
     if app.is_window() || crate::ytmusic::chosen() { crate::ytmusic::draw_sign(canvas, x, y, size) } else { logo(canvas, x, y, size) }
 }
 
@@ -984,7 +1245,7 @@ pub(crate) fn date(text: &str) -> String {
 }
 
 /// The frame as the game would draw it, over `under`: for the previews made without the game.
-pub fn preview(under: &Canvas, layers: &[Layer; 2], sprites: &[Sprite]) -> Canvas {
+pub fn preview(under: &Canvas, layers: &[Layer], sprites: &[Sprite]) -> Canvas {
     let mut frame = under.clone();
     for sprite in sprites {
         frame.sprite(&layers[sprite.layer].canvas, sprite.area, sprite.color, sprite.part);
@@ -995,6 +1256,7 @@ pub fn preview(under: &Canvas, layers: &[Layer; 2], sprites: &[Sprite]) -> Canva
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::browse::{COVERS_SEEN, HOME_MOST, NEXT_EPISODES, WIDE_SEEN};
 
     #[test]
     fn a_rounded_piece_keeps_its_corners_and_covers_the_whole_area() {
@@ -1017,7 +1279,8 @@ mod tests {
         assert!(NOW[1] + NOW[3] <= HINTS_TOP && NOW[0] + NOW[2] <= LEFT);
         let setting = setting_rect(2 + crate::prefs::ROWS - 1);
         assert!(setting[1] + setting[3] <= HINTS_TOP as f32 && setting_rect(0)[1] >= (TAB_TOP + TAB_HEIGHT) as f32);
-        assert!(PANEL_AT[0] + PANEL[0] as f32 <= WIDTH && PANEL_AT[1] + PANEL[1] as f32 <= HEIGHT);
+        let [x, y, w, h] = on_screen([0.0, 0.0, PANEL[0] as f32, PANEL[1] as f32]);
+        assert!(x >= 32.0 && x + w <= CAR_WINDOW - 12.0 && y + h <= HEIGHT);
         // What the Spotify app plays, large: the clocks end with the cover, the line under it is clear of both it and the hints.
         let cover_foot = PLAYING_TOP + PLAYING_COVER as i32;
         assert!(PLAYING_BAR + 12 + DIGIT[1] as i32 <= cover_foot && cover_foot + 40 <= PLAYING_FOOT && PLAYING_FOOT + 20 <= HINTS_TOP && PLAYING_TEXT + 600 <= RIGHT);
@@ -1029,21 +1292,24 @@ mod tests {
     #[test]
     fn home_fits_its_tiles_and_shelves_and_scrolls_a_part_at_a_time() {
         let cards = |count: usize| vec![Entry::default(); count];
-        let shelves = [Shelf { title: "", cards: cards(TILE_COLUMNS * TILE_ROWS) }, Shelf { title: "One", cards: cards(SHELF) }, Shelf { title: "Two", cards: cards(SHELF) }, Shelf { title: "Three", cards: cards(2) }];
-        // At the top: the tiles and the first shelf whole, the second beginning under them.
+        let shelves = [Shelf { title: "", cards: cards(TILE_COLUMNS * TILE_ROWS) }, Shelf { title: "One", cards: cards(HOME_MOST) }, Shelf { title: "Two", cards: cards(HOME_MOST) }, Shelf { title: "Three", cards: cards(2) }];
+        // At the top: the tiles and the first shelf whole, the second beginning under them where there is room.
         let last_tile = home_rect(&shelves, 0, TILE_COLUMNS * TILE_ROWS - 1, 0);
         assert_eq!((last_tile[0] + last_tile[2], home_rect(&shelves, 0, 0, 0)[1]), (RIGHT as f32, GRID_TOP as f32));
-        let last_cover = home_rect(&shelves, 1, SHELF - 1, 0);
+        let last_cover = home_rect(&shelves, 1, COVERS_SEEN - 1, 0);
         assert_eq!(last_cover[0] + last_cover[2], RIGHT as f32);
-        assert!(last_cover[1] + last_cover[3] <= (VIEW_BOTTOM - FADE) as f32 && home_rect(&shelves, 2, 0, 0)[1] < VIEW_BOTTOM as f32);
         assert_eq!((scrolled(&shelves, 0), scrolled(&shelves, 1)), (0, 0));
-        // Further down, the shelf before the listener's leads and theirs is whole under it.
-        for on in 2..shelves.len() {
-            let scroll = scrolled(&shelves, on);
-            let (before, theirs) = (home_rect(&shelves, on - 1, 0, scroll), home_rect(&shelves, on, 0, scroll));
-            assert_eq!(before[1], (GRID_TOP + SHELF_HEAD) as f32);
-            assert!(theirs[1] + theirs[3] <= VIEW_BOTTOM as f32);
+        // Wherever the listener is, their part is whole in view.
+        for on in 0..shelves.len() {
+            let theirs = home_rect(&shelves, on, 0, scrolled(&shelves, on));
+            assert!(theirs[1] >= GRID_TOP as f32 && theirs[1] + theirs[3] <= VIEW_BOTTOM as f32, "{on}");
         }
+        // A row slides only once the listener is past the last card in view.
+        assert_eq!([0, 4, 5, 9].map(|slot| slid(&shelves[1], slot)), [0, 0, 1, 5]);
+        assert_eq!(slid(&shelves[0], 7), 0);
+        let next = [Shelf { title: NEXT_EPISODES, cards: cards(3) }];
+        let second = home_rect(&next, 0, WIDE_SEEN - 1, 0);
+        assert_eq!((second[0] + second[2], slid(&next[0], 2)), (RIGHT as f32, 1));
         assert!(WASH[0] >= NOW[0] + NOW[2] && WASH[0] + WASH[2] <= PANEL[0] as i32 && (DISC_AT[0] + DISC) as u32 <= PARTS[0] && DISC_AT[0] >= RING_AT[0] + SLICE && DISC_AT[1] + DISC <= DIGITS_AT[1]);
         let [red, green, blue] = tone(&RgbaImage::from_pixel(4, 4, image::Rgba([200, 40, 40, 255])));
         assert!((148..=150).contains(&red) && green == blue && green < 12);

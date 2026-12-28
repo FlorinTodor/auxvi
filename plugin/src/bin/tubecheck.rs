@@ -116,7 +116,9 @@ fn main() {
     // With `tour` it is skipped, paused and left again and again, and every second is said how loud it is.
     let tour = asked.get(4).is_some_and(|word| word == "tour");
     let mut away = 0;
-    while picked.elapsed() < Duration::from_secs(if tour { 400 } else if long { 170 } else { 60 }) {
+    // MOST: this many seconds in place of the usual.
+    let most: Option<u64> = std::env::var("MOST").ok().and_then(|most| most.parse().ok());
+    while picked.elapsed() < Duration::from_secs(if let Some(most) = most { most } else if tour { 400 } else if long { 170 } else { 60 }) {
         if picked.elapsed().as_secs() >= away {
             side.fill(&mut out, true);
         } else {
@@ -147,6 +149,14 @@ fn main() {
                 println!("{at:>4} s  peak {peak:>5}  {:>6.1} of {:>4.0}  {}{}{}", now.seconds, now.length, if peak < 60 && !now.paused { "SILENT " } else { "" }, if now.paused { "paused " } else { "" }, now.title);
                 peak = 0;
                 // A step every twenty seconds: next, next, pause and on again, next, back.
+                if std::env::var("BACK").is_ok() {
+                    // To the song's start again and again, as "previous" does; now and then on to the next.
+                    if at % 25 == 0 {
+                        println!("-- {}", if at % 100 == 0 { "next" } else { "back to its start" });
+                        tube.skip(at % 100 == 0);
+                    }
+                    continue;
+                }
                 match (at % 20, at / 20 % 5) {
                     (0, 1 | 2 | 4) => { if at >= away { println!("-- next"); tube.skip(true); } }
                     (0, 3) | (16, 3) => println!("-- paused: {}", tube.toggle_pause()),

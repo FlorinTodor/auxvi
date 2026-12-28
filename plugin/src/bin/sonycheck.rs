@@ -1,6 +1,6 @@
-//! `sony` tried without the game on a real DualShock 4: opened to be read only, as the runner does.
+//! `sony` tried without the game on a real DualShock 4 or DualSense: opened to be read only, as the runner does.
 //!
-//!   sonycheck <HID device path>
+//!   sonycheck <HID device path> [dualsense]
 use std::ffi::c_void;
 use std::time::Duration;
 
@@ -29,7 +29,16 @@ fn main() {
         report.truncate(got as usize);
         report
     };
-    let told = |report: &[u8]| { let at = if report[0] == 0x11 { 3 } else { 1 }; (report[0], report[at + 2], report[at + 3], report[at + 4] & 0xF) };
+    let dualsense = std::env::args().nth(2).is_some_and(|kind| kind == "dualsense");
+    let told = |report: &[u8]| {
+        let (at, buttons) = match report[0] {
+            0x11 => (3, 7),
+            0x31 => (2, 9),
+            _ if dualsense && report.len() == 64 => (1, 8),
+            _ => (1, 5),
+        };
+        (report[0], report[at + 2], report[at + 3], report[buttons] & 0xF)
+    };
     let plain = one();
     println!("as it is:  id, right stick, d-pad {:?}, {} bytes; the plugin sees {:?}", told(&plain), plain.len(), sony::read());
     assert!(sony::read().is_some(), "the plugin sees no pad");

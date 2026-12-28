@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use crate::browse::{Asked, BUTTONS, Browser, COLUMNS, HOME, Key, LIST_ROWS, SEARCH, SETTINGS, SHELF, Shelf, TILE_COLUMNS, home};
+use crate::browse::{Asked, BUTTONS, Browser, COLUMNS, HOME, Key, LIST_ROWS, SEARCH, SETTINGS, Shelf, TILE_COLUMNS, home};
 use crate::check;
 use crate::devices;
 use crate::library::Library;
@@ -59,19 +59,25 @@ pub struct Line {
     pub len: usize,
     pub slots: usize,
     pub part: usize,
+    /// The part of the page that is the first in view with the listener here.
+    pub lead: usize,
 }
 
 /// The rows of a grid of `count` covers, `columns` to a row.
 pub fn grid_lines(count: usize, columns: usize) -> Vec<Line> {
-    (0..count.div_ceil(columns.max(1))).map(|row| Line { first: row * columns, len: columns.min(count - row * columns), slots: columns, part: row }).collect()
+    (0..count.div_ceil(columns.max(1))).map(|row| Line { first: row * columns, len: columns.min(count - row * columns), slots: columns, part: row, lead: row }).collect()
 }
 
-/// The rows of Home: the tiles at its top in rows of four, then each shelf a row of up to six.
+/// The rows of Home: the tiles at its top in rows of four, then each shelf one row, with as many slots as are in view.
 pub fn home_lines(shelves: &[Shelf]) -> Vec<Line> {
     let (mut lines, mut first) = (Vec::new(), 0);
     for (part, shelf) in shelves.iter().enumerate() {
-        let slots = if shelf.title.is_empty() { TILE_COLUMNS } else { SHELF };
-        lines.extend(grid_lines(shelf.cards.len(), slots).into_iter().map(|line| Line { first: first + line.first, part, ..line }));
+        let lead = if crate::ytmusic::chosen() { part.saturating_sub(1) } else { crate::screen::leads(shelves, part) };
+        if shelf.title.is_empty() {
+            lines.extend(grid_lines(shelf.cards.len(), TILE_COLUMNS).into_iter().map(|line| Line { first: first + line.first, part, lead, ..line }));
+        } else if !shelf.cards.is_empty() {
+            lines.push(Line { first, len: shelf.cards.len(), slots: shelf.seen(), part, lead });
+        }
         first += shelf.cards.len();
     }
     lines
@@ -88,6 +94,8 @@ fn count_of(lines: &[Line]) -> usize {
 /// The card of the row `to` that lies under (or over) the card numbered `slot` of the row `from`: the
 /// one whose place across the page the middle of that card falls in, the last one where the row is short.
 fn across(from: &Line, slot: usize, to: &Line) -> usize {
+    // In a row that slid, the listener is on the last of those in view.
+    let slot = slot.min(from.slots.max(1) - 1);
     let under = (2 * slot + 1) * to.slots / (2 * from.slots.max(1));
     to.first + under.min(to.len.saturating_sub(1))
 }
@@ -228,10 +236,9 @@ fn into(browser: &mut Browser, view: &View, from_top: bool) {
             let Some(on) = line_of(lines, at) else {
                 return;
             };
-            // The first row in view: on Home the part before the listener's leads the page.
+            // The first row in view.
             let top = if browser.tab == HOME {
-                let part = lines[on].part.saturating_sub(1);
-                lines.iter().position(|line| line.part == part).unwrap_or(0)
+                lines.iter().position(|line| line.part == lines[on].lead).unwrap_or(0)
             } else {
                 browser.first_row().min(on)
             };
@@ -538,9 +545,39 @@ pub fn back(browser: &mut Browser) -> bool {
     false
 }
 
-/// What the button that goes back does here, in a word.
-pub fn back_word(browser: &Browser) -> &'static str {
-    if browser.tabs && browser.detail.is_none() && browser.device.is_none() { "Close" } else { "Back" }
+/// Nothing is opened: on a pad, where LB and RB turn the kinds, the button that goes back leaves from here.
+pub fn at_top(browser: &Browser) -> bool {
+    let within_the_search = browser.searching() && browser.chip.is_none() && browser.search.in_results;
+    browser.choosing.is_none() && browser.detail.is_none() && browser.device.is_none() && browser.check != check::At::Page && !within_the_search
+}
+
+/// On to the first thing of the page in view; with nothing in it, the row of kinds.
+pub fn to_page(browser: &mut Browser, library: &Library) {
+    if browser.choosing.is_none() {
+        let view = view(browser, library);
+        into(browser, &view, true);
+    }
+}
+
+/// LB, RB: the kind before or after the one in view, round and round, and on to the first thing of it. Gives
+/// whether it did.
+pub fn turn(browser: &mut Browser, library: &Library, next: bool) -> bool {
+    if browser.choosing.is_some() {
+        return false;
+    }
+    let kinds = browser.kinds;
+    let at = kinds.iter().position(|kind| *kind == browser.tab).unwrap_or(0);
+    browser.tab = kinds[(at + if next { 1 } else { kinds.len() - 1 }) % kinds.len()];
+    (browser.detail, browser.device) = (None, None);
+    to_tabs(browser);
+    to_page(browser, library);
+    true
+}
+
+/// What the button that goes back does here, in a word. `pad`: with LB and RB for the kinds.
+pub fn back_word(browser: &Browser, pad: bool) -> &'static str {
+    let top = if pad { at_top(browser) } else { browser.tabs && browser.detail.is_none() && browser.device.is_none() };
+    if top { "Close" } else { "Back" }
 }
 
 #[cfg(test)]
@@ -686,7 +723,7 @@ mod tests {
     #[test]
     fn in_a_grid_each_direction_lands_on_the_neighbour_and_the_edges_lead_nowhere() {
         let lines = grid_lines(23, 5);
-        assert_eq!((lines.len(), lines[4]), (5, Line { first: 20, len: 3, slots: 5, part: 4 }));
+        assert_eq!((lines.len(), lines[4]), (5, Line { first: 20, len: 3, slots: 5, part: 4, lead: 4 }));
         let go = |at, way| in_lines(&lines, at, way);
         assert_eq!((go(12, Way::Up), go(12, Way::Down), go(12, Way::Left), go(12, Way::Right)), (Some(7), Some(17), Some(11), Some(13)));
         assert_eq!((go(2, Way::Up), go(10, Way::Left), go(14, Way::Right), go(22, Way::Right), go(21, Way::Down)), (None, None, None, None, None));
@@ -711,15 +748,15 @@ mod tests {
         let cards = |count: usize| vec![Entry::default(); count];
         let lines = home_lines(&[Shelf { title: "", cards: cards(8) }, Shelf { title: "One", cards: cards(3) }, Shelf { title: "Two", cards: cards(6) }]);
         let shape: Vec<(usize, usize, usize, usize)> = lines.iter().map(|line| (line.first, line.len, line.slots, line.part)).collect();
-        assert_eq!(shape, [(0, 4, 4, 0), (4, 4, 4, 0), (8, 3, 6, 1), (11, 6, 6, 2)]);
+        assert_eq!(shape, [(0, 4, 4, 0), (4, 4, 4, 0), (8, 3, 5, 1), (11, 6, 5, 2)]);
         let go = |at, way| in_lines(&lines, at, way);
         // Down the left edge and down the right edge.
         assert_eq!((go(0, Way::Down), go(4, Way::Down), go(8, Way::Down), go(11, Way::Down)), (Some(4), Some(8), Some(11), None));
         assert_eq!((go(3, Way::Down), go(7, Way::Down), go(10, Way::Down)), (Some(7), Some(10), Some(13)));
-        // A tile is as wide as a cover and a half: the four tiles lie over covers 1, 3, 4 and 6 of a shelf.
-        assert_eq!([4, 5, 6, 7].map(|tile| across(&lines[1], tile - 4, &lines[3])), [11, 13, 14, 16]);
-        // Up from the six covers: two under each of the outer tiles, one under each of the inner.
-        assert_eq!([0, 1, 2, 3, 4, 5].map(|cover| across(&lines[3], cover, &lines[1])), [4, 5, 5, 6, 7, 7]);
+        // A tile is wider than a cover: the four tiles lie over covers 1, 2, 4 and 5 of a shelf.
+        assert_eq!([4, 5, 6, 7].map(|tile| across(&lines[1], tile - 4, &lines[3])), [11, 12, 14, 15]);
+        // Up from the covers; the sixth has slid in, and stands where the fifth did.
+        assert_eq!([0, 1, 2, 3, 4, 5].map(|cover| across(&lines[3], cover, &lines[1])), [4, 5, 6, 6, 7, 7]);
         // From under the gap of a short shelf, up lands on its last cover.
         assert_eq!((go(16, Way::Up), go(12, Way::Up), go(10, Way::Right), go(8, Way::Left)), (Some(10), Some(9), None, None));
         // Every card is come to from the first, and none leads off the page.
@@ -754,7 +791,7 @@ mod tests {
             wanted.extend((0..CHIPS).map(|chip| (tab, Stop::Chip(chip))));
             wanted.extend([(tab, Stop::Now), (tab, Stop::Tab(tab))]);
         }
-        for (tab, cards) in [(HOME, 25), (PLAYLISTS, 9), (PLAYLISTS + 1, 2), (PLAYLISTS + 2, 7)] {
+        for (tab, cards) in [(HOME, 29), (PLAYLISTS, 9), (PLAYLISTS + 1, 2), (PLAYLISTS + 2, 7)] {
             wanted.extend((0..cards).map(|card| (tab, Stop::Card(card))));
         }
         wanted.extend((0..8).map(|row| (SETTINGS, Stop::Setting(row))));
@@ -772,7 +809,7 @@ mod tests {
         }
         assert_eq!(stop(&browser, &library), Stop::Card(3));
         press(&mut browser, Key::Take, &library);
-        assert_eq!((stop(&browser, &library), back_word(&browser)), (Stop::Button(0), "Back"));
+        assert_eq!((stop(&browser, &library), back_word(&browser, false)), (Stop::Button(0), "Back"));
         let seen = reached(&mut browser, &library);
         assert_eq!(seen.len(), CHIPS + 1 + BUTTONS + 30);
         assert!((0..30).all(|row| seen.contains(&(PLAYLISTS, Stop::Row(row)))) && seen.contains(&(PLAYLISTS, Stop::Button(1))));
@@ -807,7 +844,7 @@ mod tests {
         assert_eq!(go(&mut browser, &[Right]), Stop::Card(0));
         assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Down])), (Stop::Card(4), Stop::Card(8)));
         assert_eq!((go(&mut browser, &[Right, Right]), go(&mut browser, &[Right])), (Stop::Card(10), Stop::Card(10)));
-        assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Up]), go(&mut browser, &[Up]), go(&mut browser, &[Up])), (Stop::Card(13), Stop::Card(10), Stop::Card(5), Stop::Card(1)));
+        assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Up]), go(&mut browser, &[Up]), go(&mut browser, &[Up])), (Stop::Card(13), Stop::Card(10), Stop::Card(6), Stop::Card(2)));
         // Above the first row: the row of kinds, where left and right change the kind.
         assert_eq!((go(&mut browser, &[Up]), go(&mut browser, &[Up])), (Stop::Tab(HOME), Stop::Tab(HOME)));
         assert_eq!((go(&mut browser, &[Right]), browser.tab), (Stop::Tab(SEARCH), SEARCH));
@@ -829,10 +866,15 @@ mod tests {
         assert_eq!((stop(&browser, &library), browser.first_row()), (Stop::Card(8), 0));
         assert_eq!(go(&mut browser, &[Up, Up, Down]), Stop::Card(3));
         let mut browser = Browser::on(HOME, 8);
-        assert_eq!(go(&mut browser, &[Right, Down, Down, Down, Down, Right, Right, Right, Right, Right]), Stop::Card(18));
+        assert_eq!(go(&mut browser, &[Right, Down, Down, Down, Down, Right, Right, Right, Right, Right]), Stop::Card(21));
         to_tabs(&mut browser);
-        // On Home the shelf before the listener's leads the page: that one is the first in view.
-        assert_eq!(go(&mut browser, &[Down]), Stop::Card(12));
+        // On Home the listener's shelf is the first in view where the one before it has no room: down is back onto it.
+        assert_eq!(go(&mut browser, &[Down]), Stop::Card(21));
+        // From the first shelf under the tiles, which are still in view: onto the tiles.
+        let mut browser = Browser::on(HOME, 8);
+        assert_eq!(go(&mut browser, &[Right, Down, Down]), Stop::Card(8));
+        to_tabs(&mut browser);
+        assert_eq!(go(&mut browser, &[Down]), Stop::Card(0));
     }
 
     #[test]
@@ -853,7 +895,7 @@ mod tests {
         assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Up])), (Stop::Setting(0), Stop::Tab(SETTINGS)));
         // The page "Is it working?": opened from its chip, not walked, and left the way it was come to.
         assert_eq!((go(&mut browser, &[Right]), press(&mut browser, Key::Take, &library), stop(&browser, &library)), (Stop::Check, Asked::Nothing, Stop::CheckPage));
-        assert_eq!((go(&mut browser, &[Down, Up, Left, Right]), back_word(&browser), back(&mut browser), stop(&browser, &library)), (Stop::CheckPage, "Back", false, Stop::Check));
+        assert_eq!((go(&mut browser, &[Down, Up, Left, Right]), back_word(&browser, false), back(&mut browser), stop(&browser, &library)), (Stop::CheckPage, "Back", false, Stop::Check));
         assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Up, Right])), (Stop::Setting(0), Stop::Check));
         assert_eq!((back(&mut browser), stop(&browser, &library), back(&mut browser)), (false, Stop::Tab(SETTINGS), true));
         // The search: over the letters as over a keyboard, down into what was found, back up to the letter.
@@ -896,7 +938,7 @@ mod tests {
         assert_eq!(go(&mut browser, &[Up, Right, Right, Right]), Stop::Button(0));
         // The button that goes back leaves it; then, at the top, it would close the panel.
         assert!(!back(&mut browser) && stop(&browser, &library) == Stop::Card(3));
-        assert!(!back(&mut browser) && stop(&browser, &library) == Stop::Tab(PLAYLISTS) && back_word(&browser) == "Close" && back(&mut browser));
+        assert!(!back(&mut browser) && stop(&browser, &library) == Stop::Tab(PLAYLISTS) && back_word(&browser, false) == "Close" && back(&mut browser));
         // From what is playing and from the chips it leads to the row of kinds too; from the devices to their chip.
         browser.rest(&library);
         assert!(!back(&mut browser) && stop(&browser, &library) == Stop::Tab(PLAYLISTS));

@@ -186,9 +186,71 @@ impl Evener {
     }
 }
 
+/// Stretches of a file that are listened to, spread over it, and the seconds of each.
+const PLACES: u64 = 12;
+const PLACE: usize = 2;
+/// The most a quiet file is lifted, in dB.
+const LIFT: f32 = 12.0;
+/// Under this, in LUFS, it is no music that could tell a level.
+const NOTHING: f32 = -50.0;
+/// Blocks this much under the rest are pauses and do not count (BS.1770's own gate).
+const GATE: f32 = 10.0;
+
+/// What a file of the listener's own has to be multiplied by to be as loud as Spotify makes its songs: one
+/// number for the whole song, so that its quiet parts stay quiet. `stretch` gives sound from a frame on.
+pub fn file_level(length: u64, mut stretch: impl FnMut(u64, usize) -> Option<Vec<i16>>) -> f32 {
+    let frames = PLACE * RATE as usize;
+    if length < PLACES * frames as u64 / 2 {
+        return 1.0;
+    }
+    let (mut blocks, mut highest) = (Vec::new(), 0.0f32);
+    for place in 0..PLACES {
+        let from = (length - length.min(frames as u64)) * (2 * place + 1) / (2 * PLACES);
+        let Some(samples) = stretch(from, frames) else {
+            continue;
+        };
+        let mut evener = Evener::default();
+        for block in samples.chunks_exact(BLOCK * CHANNELS) {
+            let mut squares = 0.0;
+            for frame in block.chunks_exact(CHANNELS) {
+                for (sample, [first, second]) in frame.iter().zip(&mut evener.filters) {
+                    let sample = f32::from(*sample) / 32768.0;
+                    highest = highest.max(sample.abs());
+                    squares += second.next(&WEIGHTS[1], first.next(&WEIGHTS[0], f64::from(sample))).powi(2);
+                }
+            }
+            blocks.push(squares / BLOCK as f64);
+        }
+    }
+    let over = |least: f32| {
+        let loud: Vec<f64> = blocks.iter().copied().filter(|block| loudness(*block) > least).collect();
+        (!loud.is_empty()).then(|| loudness(loud.iter().sum::<f64>() / loud.len() as f64))
+    };
+    let Some(found) = over(NOTHING).and_then(|all| over(all - GATE)) else {
+        return 1.0;
+    };
+    let lacks = USUAL - found;
+    linear(if lacks > 0.0 { lacks.min((PEAK - decibels(highest)).max(0.0)).min(LIFT) } else { lacks })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_brought_to_the_loudness_of_spotifys_songs() {
+        let level_of = |quieter: f32| {
+            let song: Vec<i16> = song(40.0, quieter).iter().map(|sample| (sample * 32767.0) as i16).collect();
+            file_level(40 * RATE, |from, frames| song.get(from as usize * CHANNELS..(from as usize + frames) * CHANNELS).map(<[i16]>::to_vec))
+        };
+        let usual = decibels(level_of(0.0));
+        assert!(usual.abs() < 1.5, "{usual}");
+        // Louder ones come down by all of it, quieter ones up, but not without end.
+        assert!((decibels(level_of(-6.0)) - usual + 6.0).abs() < 0.3 && (decibels(level_of(6.0)) - usual - 6.0).abs() < 0.3);
+        assert!((decibels(level_of(30.0)) - LIFT).abs() < 0.01);
+        // Too short, silent, or not to be read: as it is.
+        assert_eq!((file_level(RATE, |_, _| None), file_level(400 * RATE, |_, frames| Some(vec![0; frames * CHANNELS])), file_level(400 * RATE, |_, _| None)), (1.0, 1.0, 1.0));
+    }
 
     /// Noise as loud as a song at a full slider, `quieter` dB down.
     fn song(seconds: f32, quieter: f32) -> Vec<f32> {

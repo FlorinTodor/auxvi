@@ -23,6 +23,8 @@ pub struct Keyboard {
     /// A press Windows showed and the loader not yet, and what Windows showed the frame before.
     lag: Option<(u16, Instant)>,
     lag_before: u16,
+    /// The pad is read from the runner's SDL: see `hold::seen`.
+    by_runner: bool,
     /// The game's radio menu is open, as `menu::Menu` tells it.
     menu: bool,
     /// Another window is in front: the keyboard is not the game's, the pad still is.
@@ -56,6 +58,8 @@ pub const PAD_RB: u32 = 0xC7;
 pub const PAD_LB: u32 = 0xC8;
 pub const PAD_LT: u32 = 0xC9;
 pub const PAD_RT: u32 = 0xCA;
+/// The right stick pressed in.
+pub const PAD_RS: u32 = 0xD2;
 /// The right stick pushed up, down, right and left, as Windows names them.
 pub const STICK_UP: u32 = 0xD7;
 pub const STICK_DOWN: u32 = 0xD8;
@@ -106,13 +110,14 @@ const NAMES: [(&str, u32); 35] = [
     ("F12", 0x7B),
 ];
 /// The pad's buttons as XInput's bits (LT and RT as 0x0400 and 0x0800) and as the keys ViceHook names them.
-const PAD_BITS: [(u16, u32); 14] = [
+const PAD_BITS: [(u16, u32); 15] = [
     (0x0001, 0xCB),
     (0x0002, 0xCC),
     (0x0004, 0xCD),
     (0x0008, 0xCE),
     (0x0010, 0xCF),
     (0x0020, 0xD0),
+    (0x0080, PAD_RS),
     (0x0100, PAD_LB),
     (0x0200, PAD_RB),
     (0x0400, PAD_LT),
@@ -156,7 +161,7 @@ impl Keyboard {
         let away = !game_in_front();
         if away && !self.away {
             // Every key counts as let go; what is down on the pad is read anew below.
-            *self = Keyboard { pad_said: self.pad_said, menu: self.menu, ..Keyboard::default() };
+            *self = Keyboard { pad_said: self.pad_said, by_runner: self.by_runner, menu: self.menu, ..Keyboard::default() };
         }
         self.away = away;
         let events: Vec<(u32, bool)> = if away { Vec::new() } else { events.into_iter().map(|(key, down)| (stand_in(key), down)).collect() };
@@ -170,12 +175,23 @@ impl Keyboard {
             crate::sony::SHOWN.store(by_xinput.is_none(), std::sync::atomic::Ordering::Relaxed);
         }
         let by_windows = windows.map(|(buttons, lt, rt, _)| bits((buttons, lt, rt)));
-        let stick = windows.map(|(.., sticks)| sticks).or(loader.map(|pad| pad.sticks)).map(|[_, _, x, y]| (x, y));
+        // None of them has one: a Switch pad, say, which the runner reads through SDL. It is read from there.
+        let by_runner = if windows.is_none() && loader.is_none() {
+            crate::hold::install();
+            crate::hold::seen()
+        } else {
+            None
+        };
+        if self.by_runner != by_runner.is_some() {
+            self.by_runner = by_runner.is_some();
+            crate::vicehook::log(if self.by_runner { "pad: neither the loader nor Windows sees a pad, the runner does: reading it from the runner's SDL" } else { "pad: the runner's SDL gives no pad any more" });
+        }
+        let stick = windows.map(|(.., sticks)| sticks).or(loader.map(|pad| pad.sticks)).map(|[_, _, x, y]| (x, y)).or(by_runner.map(|(.., [x, y])| (x, y)));
         // One of them only: the two do not show a press at the same moment, and taken together a short
         // press counted twice.
-        let level = by_windows.or(by_loader);
+        let level = by_windows.or(by_loader).or(by_runner.map(|(buttons, lt, rt, _)| bits((buttons, lt, rt))));
         if away && level.is_none() {
-            *self = Keyboard { pad_said: self.pad_said, away: true, ..Keyboard::default() };
+            *self = Keyboard { pad_said: self.pad_said, by_runner: self.by_runner, away: true, ..Keyboard::default() };
             return;
         }
         let seen = Some((by_loader.is_some(), by_windows.is_some()));
@@ -184,7 +200,7 @@ impl Keyboard {
             crate::vicehook::log(match (by_loader.is_some(), by_windows.is_some()) {
                 (true, true) => "pad: the loader and Windows both see a pad: reading it from Windows",
                 (true, false) => "pad: the loader sees a pad, Windows' XInput does not: reading it through the loader",
-                (false, true) => "pad: the loader sees no pad, Windows or the runner (a DualShock 4) does: reading it from there",
+                (false, true) => "pad: the loader sees no pad, Windows or the runner (a PlayStation pad) does: reading it from there",
                 (false, false) => "pad: neither the loader nor Windows sees a pad: only the loader's key events remain",
             });
         }
@@ -289,9 +305,9 @@ impl Keyboard {
         self.pad
     }
 
-    /// The pad is read from Windows itself, past whatever the runner is told.
-    pub fn pad_from_windows(&self) -> bool {
-        self.pad_said.seen.is_some_and(|(_, windows)| windows)
+    /// The pad is read past whatever the runner is told: from Windows itself, or from SDL's own answer.
+    pub fn pad_is_our_own(&self) -> bool {
+        self.by_runner || self.pad_said.seen.is_some_and(|(_, windows)| windows)
     }
 
     /// The game's radio menu is open: its button is held where the game takes it for the radio.

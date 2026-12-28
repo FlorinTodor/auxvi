@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::covers::{self, Covers};
 use crate::mem::{self, Holder};
-use crate::screen::Screen;
+use crate::screen::{PANELS, Screen};
 use crate::{larp, vicehook};
 
 /// Put away for this long, a page's pictures are let go. Long enough that the last frame that drew from
@@ -72,21 +72,21 @@ pub fn panel<P>(shown: bool, tuned: bool, screen: Option<&mut Screen>, pictures:
         }
         if !panel.said_open && panel.opened_at.is_some_and(|at| at.elapsed() >= SETTLED) {
             panel.said_open = true;
-            mem::hold(Holder::Panel, screen.held(), screen.layers.len());
+            mem::hold(Holder::Panel, screen.held(), PANELS);
             mem::log("the panel open for 3 s");
         }
         return None;
     }
     if std::mem::replace(&mut panel.shown, false) {
         panel.away_since = Some(now);
-        mem::hold(Holder::Panel, screen.held(), screen.layers.len());
+        mem::hold(Holder::Panel, screen.held(), PANELS);
         mem::log("the panel put away");
     }
     // Never shown yet, it holds nothing from the start.
     if mem::cuts() && !panel.resting && panel.away_since.is_none_or(|since| since.elapsed() >= AFTER) {
         panel.resting = true;
         screen.rest();
-        let small: usize = screen.layers.iter().map(|layer| larp::rest_picture(layer.name)).sum();
+        let small: usize = screen.layers[..PANELS].iter().map(|layer| larp::rest_picture(layer.name)).sum();
         pictures.iter_mut().for_each(|picture| *picture = None);
         mem::hold(Holder::Panel, screen.held(), 0);
         if panel.away_since.is_some() {
@@ -97,6 +97,27 @@ pub fn panel<P>(shown: bool, tuned: bool, screen: Option<&mut Screen>, pictures:
     None
 }
 
+/// Each frame: the widget's picture is let go when it was not `shown` for a while. `picture` is the game's, as
+/// the caller holds it.
+pub fn widget<P>(shown: bool, screen: Option<&mut Screen>, picture: &mut Option<P>) {
+    static AWAY: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut away = AWAY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if shown {
+        *away = None;
+        return;
+    }
+    let since = *away.get_or_insert_with(Instant::now);
+    if picture.is_some()
+        && mem::cuts()
+        && since.elapsed() >= AFTER
+        && let Some(screen) = screen
+    {
+        screen.rest_widget();
+        larp::rest_picture(screen.layers[crate::screen::WIDGET].name);
+        *picture = None;
+    }
+}
+
 /// After the frame's drawing: the opening that began this frame is written to the log.
 pub fn opened(opening: Option<Opening>, screen: Option<&Screen>) {
     let (Some(opening), Some(screen)) = (opening, screen) else {
@@ -105,6 +126,6 @@ pub fn opened(opening: Option<Opening>, screen: Option<&Screen>) {
     let whole = opening.started.elapsed().as_secs_f64() * 1000.0;
     let given = larp::given_micros().saturating_sub(opening.given) as f64 / 1000.0;
     vicehook::log(&format!("Spotify: the library opened in {whole:.1} ms: painted in {:.1} ms, given to the game in {given:.1} ms ({})", (whole - given).max(0.0), if opening.rested { "its page had been let go" } else { "its page was kept" }));
-    mem::hold(Holder::Panel, screen.held(), screen.layers.len());
+    mem::hold(Holder::Panel, screen.held(), PANELS);
     mem::log(if opening.first { "the panel shown for the first time" } else { "the panel shown" });
 }

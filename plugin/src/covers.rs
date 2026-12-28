@@ -228,6 +228,10 @@ impl Covers {
 
     /// The cover at `url`, or the one the demo draws, as a square of `size` pixels.
     fn one(&self, agent: &ureq::Agent, url: &str, size: u32) -> Option<Arc<RgbaImage>> {
+        if url.starts_with(crate::local::COVER) {
+            let file = crate::local::cover(url)?;
+            return image::load_from_memory(&file).ok().map(|image| Arc::new(image.resize_to_fill(size, size, FilterType::CatmullRom).to_rgba8()));
+        }
         match url.strip_prefix(crate::demo::COVER) {
             Some(seed) => Some(Arc::new(crate::demo::art(seed.parse().unwrap_or(0), size))),
             None => {

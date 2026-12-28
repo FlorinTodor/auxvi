@@ -447,3 +447,27 @@ fn versions_are_numbers_and_addresses_are_githubs() {
     assert_eq!((ready.take_news().as_deref(), ready.take_news()), (Some("AuxVI 0.9.1 is ready: it starts with the next launch"), None));
     assert!(ready.ready().is_some() && Updates::default().ready().is_none());
 }
+
+#[test]
+fn an_install_of_aviarys_is_left_to_it_and_any_other_is_not() {
+    let folder = std::env::temp_dir().join(format!("radio-aviary-{}", std::process::id()));
+    let put = |name: &str, text: &str| {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    let (theirs, other) = (Path::new(r"D:\Games\VI One\bin\plugins\spotify_radio.asi"), Path::new(r"D:\Games\VI Two\plugins\spotify_radio.asi"));
+    assert!(!of_aviary(&folder, theirs), "no aVIary here");
+    put("config.json", r#"{"installs": [{"id": "one", "folder": "D:\\Games\\VI One"}, {"id": "two", "folder": "D:/Games/VI Two/"}]}"#);
+    assert!(!of_aviary(&folder, theirs), "it placed nothing yet");
+    put("state/one.json", r#"{"files": {"{exe}/plugins/spotify_radio.asi": {"sha256": "00"}}}"#);
+    put("state/two.json", r#"{"files": [{"path": "{exe}/plugins/another.asi"}]}"#);
+    assert!(of_aviary(&folder, theirs) && !of_aviary(&folder, other));
+    // Another folder that only begins alike, the installs by their id, and a spoilt file.
+    assert!(!of_aviary(&folder, Path::new(r"D:\Games\VI One More\plugins\spotify_radio.asi")));
+    put("config.json", r#"{"installs": {"one": {"path": "D:/Games/VI One"}}}"#);
+    assert!(of_aviary(&folder, theirs) && !of_aviary(&folder, other));
+    put("config.json", "{");
+    assert!(!of_aviary(&folder, theirs));
+    let _ = std::fs::remove_dir_all(&folder);
+}

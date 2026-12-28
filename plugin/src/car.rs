@@ -22,7 +22,7 @@ use crate::free::{self, Free};
 use crate::phone::Phone;
 use crate::larp::sprite::Picture;
 use crate::library::{Library, Source};
-use crate::plugin::{FIRST, LINE, RADIO, SPOTIFY_GAIN, SPOTIFY_TUNED};
+use crate::plugin::{FIRST, LINE, LOCAL_TUNED, RADIO, SPOTIFY_GAIN, SPOTIFY_TUNED};
 use crate::sound::Sound;
 use crate::prefs::{self, Prefs};
 use crate::remote::{Remote, Way};
@@ -36,6 +36,8 @@ use crate::update::Updates;
 const UPDATE_EVERY: Duration = Duration::from_millis(100);
 /// The radio menu is surely on screen this long after its button went down.
 const MENU_STANDS: Duration = Duration::from_millis(500);
+/// The radio off for this long is off: while it changes the station it says nothing for a moment.
+const OFF_AFTER: Duration = Duration::from_millis(400);
 const SAID_FOR: Duration = Duration::from_millis(2200);
 /// What a press for the song on the game's radio came to: a title and an artist take longer to read.
 const SAVED_FOR: Duration = Duration::from_millis(4500);
@@ -60,7 +62,14 @@ pub const PUT_THEM_ON: &str = "Put your headphones on first";
 pub const NOT_TUNED: &str = "Your headphones could not be tuned";
 
 pub struct Car {
+    /// The station that is listened to, or was last: Spotify's, or that of the listener's own files.
     hash: u32,
+    /// Both of them (0: there is none), and which of them the radio was on at the last look.
+    hashes: [u32; 2],
+    tuned_to: Option<u32>,
+    /// Where the listener is in the other one's panel, and the lists of their own files.
+    other: Option<Browser>,
+    local_library: Option<Arc<Library>>,
     sound: Arc<Sound>,
     library: Arc<Library>,
     /// Given the cover the Spotify app shows for what it plays.
@@ -70,12 +79,19 @@ pub struct Car {
     /// None when nothing can be painted (the PC has none of the fonts): the radio menu's lines remain.
     screen: Option<Screen>,
     /// The pictures the game holds of the screen's layers, and which painting of each it has.
-    pictures: [Option<(Picture, u32)>; 2],
+    pictures: [Option<(Picture, u32)>; screen::PANELS],
+    /// The same of the widget over the map.
+    widget: Option<(Picture, u32)>,
     /// The radio menu was open on this station at the last frame.
     shown: bool,
     subtitles: bool,
     can_say: bool,
     tuned: bool,
+    /// When a radio that is on was last seen to play the station to the player; and whether that is a car's.
+    on_at: Option<Instant>,
+    in_car: bool,
+    /// The widget over the map was on screen at the last frame.
+    widget_shown: bool,
     updated_at: Option<Instant>,
     /// What the radio menu's lines were last written for.
     named: Option<(String, bool, u8, Link, App)>,
@@ -137,8 +153,12 @@ pub struct Car {
 
 impl Car {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(hash: u32, sound: Arc<Sound>, library: Arc<Library>, covers: Arc<Covers>, can_say: bool, demo: bool, connect: Connect, prefs: Prefs, prefs_file: std::path::PathBuf) -> Car {
-        let screen = Screen::new(covers.clone());
+    pub fn new(hashes: [u32; 2], sound: Arc<Sound>, library: Arc<Library>, covers: Arc<Covers>, can_say: bool, demo: bool, connect: Connect, prefs: Prefs, prefs_file: std::path::PathBuf) -> Car {
+        // A page of the panel is painted beside the game's thread, not on it.
+        let mut screen = Screen::new(covers.clone());
+        if let Some(screen) = &mut screen {
+            screen.paint_apart(|run| crate::plugin::work(run));
+        }
         if screen.is_none() {
             vicehook::log("Spotify: none of the fonts we draw with is on this PC: no library on screen, only the radio menu's lines");
         }
@@ -167,7 +187,11 @@ impl Car {
         if let Some(tube) = sound.tube_itself() {
             tube.and_free(free.clone());
         }
-        let mut car = Car { updates: Arc::default(), free, free_library, free_runs: false, hash, sound, library, covers, browser, screen, pictures: [None; 2], shown: false, subtitles: prefs.episodes() || prefs.songs(), can_say, tuned: false, updated_at: None, named: None, menu_since: None, seen: None, said_until: None, cues: Default::default(), lyrics: crate::lyrics::Lyrics::new(folder::data().join("lyrics"), vicehook::log), awaited: false, line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file, phone: None, remote, stay: Stay::default(), catch, ways: None, telling: false, putting_on: None, checker: Checker::default(), menu_line: Default::default(), tube_library, window_runs: false, tube_lists_run: false };
+        let local_library = sound.local_itself().map(|local| Arc::new(Library::of_local(local.clone(), vicehook::log)));
+        if let Some(library) = local_library.clone() {
+            crate::plugin::work(move || library.run(&crate::plugin::SHUTDOWN));
+        }
+        let mut car = Car { hashes, tuned_to: None, other: None, local_library, updates: Arc::default(), free, free_library, free_runs: false, hash: hashes[0], sound, library, covers, browser, screen, pictures: [None; screen::PANELS], widget: None, on_at: None, in_car: false, widget_shown: false, shown: false, subtitles: prefs.episodes() || prefs.songs(), can_say, tuned: false, updated_at: None, named: None, menu_since: None, seen: None, said_until: None, cues: Default::default(), lyrics: crate::lyrics::Lyrics::new(folder::data().join("lyrics"), vicehook::log), awaited: false, line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file, phone: None, remote, stay: Stay::default(), catch, ways: None, telling: false, putting_on: None, checker: Checker::default(), menu_line: Default::default(), tube_library, window_runs: false, tube_lists_run: false };
         car.take_source();
         car
     }
@@ -224,9 +248,37 @@ impl Car {
         }
     }
 
+    /// The radio went to the other station of ours: the panel, the widget and the buttons are that one's. What plays
+    /// on the one that was left stays as it is.
+    fn take_station(&mut self, local: bool) {
+        self.hash = self.hashes[usize::from(local)];
+        self.sound.take_local(local);
+        crate::local::choose(local);
+        ytmusic::CHOSEN.store(self.sound.is_window(), Ordering::Relaxed);
+        let rows = self.account_rows() + self.settings().len();
+        let mut next = self.other.take().unwrap_or_else(|| {
+            let mut fresh = Browser::on(browse::HOME, rows);
+            fresh.on_now = false;
+            fresh
+        });
+        next.settings = rows;
+        next.only(if local { &browse::LOCAL } else if self.sound.is_free() { &browse::FREE } else { &browse::ORDER });
+        self.other = Some(std::mem::replace(&mut self.browser, next));
+        // What was said for the station before is not left standing over this one.
+        self.take_off();
+        (self.named, self.seen, self.toast, self.said_until) = (None, None, None, None);
+        self.cues = Default::default();
+        if let Some(screen) = &mut self.screen {
+            screen.anew();
+        }
+        vicehook::log(if local { "the panel is now of My music" } else { "the panel is now of Spotify" });
+    }
+
     /// The library that is browsed: the listener's own on Spotify, or none.
     fn lists(&self) -> Arc<Library> {
-        if self.sound.is_window() {
+        if let Some(library) = self.local_library.as_ref().filter(|_| self.sound.local().is_some()) {
+            library.clone()
+        } else if self.sound.is_window() {
             self.tube_library.clone()
         } else if self.sound.is_free() {
             self.free_library.clone()
@@ -237,17 +289,25 @@ impl Car {
 
     /// The player's side, for the panel and the phone.
     fn side(&self) -> Arc<crate::remote::View> {
+        if let Some(local) = self.sound.local() {
+            return local.view();
+        }
         self.sound.tube().map_or_else(|| self.remote.view(), |tube| tube.view())
     }
 
     /// How many rows the account has at the head of the Settings page: one leads through Spotify Premium.
     fn account_rows(&self) -> usize {
-        if self.sound.is_window() || self.sound.is_free() { ACCOUNT_ROWS } else { 1 }
+        if self.sound.is_window() || self.sound.is_free() || self.sound.local().is_some() { ACCOUNT_ROWS } else { 1 }
+    }
+
+    /// The settings among the rows of the Settings page, and how many rows there are in all.
+    fn settings(&self) -> Vec<usize> {
+        if self.sound.local().is_some() { prefs::LOCAL_ROWS.to_vec() } else { (0..prefs::ROWS).collect() }
     }
 
     /// A browser of the library, on the kind numbered `tab`.
     fn browser_on(&self, tab: usize) -> Browser {
-        let mut browser = Browser::on(tab, self.account_rows() + prefs::ROWS);
+        let mut browser = Browser::on(tab, self.account_rows() + self.settings().len());
         browser.only(self.browser.kinds);
         browser
     }
@@ -264,6 +324,19 @@ impl Car {
             Asked::Add if self.sound.is_free() => Some(self.free.add(crate::clipboard::text().as_deref())),
             Asked::Add => Some(tube.add_link(crate::clipboard::text().as_deref())),
             Asked::Play { .. } | Asked::Pause | Asked::Setting(_) | Asked::Choose(_) | Asked::Nothing => None,
+        }
+    }
+
+    /// The same with the listener's own files.
+    fn ask_local(&self, asked: &Asked) -> Option<String> {
+        let local = self.sound.local()?;
+        match asked {
+            Asked::Chip(crate::modes::SHUFFLE) | Asked::Shuffle => Some(if local.toggle_shuffle() { "Shuffle on" } else { "Shuffle off: in order" }.to_string()),
+            Asked::Chip(_) => Some(local.step_repeat().said().to_string()),
+            Asked::Device(_) => Some("It plays in this car".to_string()),
+            Asked::Pause | Asked::Play { .. } if local.count() == Some(0) => Some(format!("No songs in {}: choose another folder in Settings", local.folder().display())),
+            Asked::Pause | Asked::Play { .. } if local.count().is_none() => Some("Your songs are still being read".to_string()),
+            _ => None,
         }
     }
 
@@ -293,7 +366,7 @@ impl Car {
 
     /// The name of the station as it stands on the radio.
     fn station(&self, config: &Config) -> String {
-        if self.sound.is_window() { ytmusic::STATION.to_string() } else if config.spotify_name.is_empty() { "Spotify".to_string() } else { config.spotify_name.clone() }
+        if self.sound.local().is_some() { crate::local::STATION.to_string() } else if self.sound.is_window() { ytmusic::STATION.to_string() } else if config.spotify_name.is_empty() { "Spotify".to_string() } else { config.spotify_name.clone() }
     }
 
     /// What plays right now: what Spotify says, or in the demo what is made out to play.
@@ -329,7 +402,9 @@ impl Car {
             if shown {
                 // The first time, with something missing only the listener can bring: the settings, where
                 // the account is connected. Later they are where they were.
-                if !self.prefs.chosen && self.demo.is_none() && !self.library.connected() {
+                if self.sound.local().is_some() {
+                    // Nothing is to be connected or chosen there.
+                } else if !self.prefs.chosen && self.demo.is_none() && !self.library.connected() {
                     (self.browser.choosing, self.browser.first_choice) = (Some(self.browser.choosing.unwrap_or(0)), true);
                 } else if !std::mem::replace(&mut self.landed, true) && !self.sound.is_free() && !self.sound.is_window() && self.connect.wants_the_listener() {
                     self.browser = self.browser_on(SETTINGS);
@@ -342,13 +417,13 @@ impl Car {
         // What the player's side is asked while the panel is up; nothing is asked of Spotify on this thread.
         let own = if self.demo.is_some() { Some(crate::modes::Modes { shuffle: now.shuffle, repeat: Default::default(), can_shuffle: true, can_repeat: true }) } else { self.sound.own().modes() };
         // With the app on the phone open its page of what plays shows the same things.
-        let asks_spotify = (shown || on_phone) && !self.sound.is_window() && !self.sound.is_free();
+        let asks_spotify = (shown || on_phone) && !self.sound.is_window() && !self.sound.is_free() && self.sound.local().is_none();
         self.remote.frame(self.way(), asks_spotify, self.browser.device.is_some() || self.phone.as_ref().is_some_and(Phone::on_devices), &now.uri, if self.demo.is_some() { DEMO_DEVICE } else { &config.spotify_device }, own);
         self.browser.devices = self.side().devices.len();
-        let hears = self.demo.is_none() && self.tuned && now.heard && !self.sound.is_window() && !self.sound.is_free();
+        let hears = self.demo.is_none() && self.tuned && now.heard && !self.sound.is_window() && !self.sound.is_free() && self.sound.local().is_none();
         self.remote.listen(hears);
         let said = self.act(acts, keyboard, config);
-        let news = self.connect.frame().or_else(|| self.sound.tube().and_then(|tube| tube.take_news())).or_else(|| self.free.take_news()).or_else(|| self.remote.take_news()).or_else(|| if hears { self.sound.own().take_added().map(|added| added.told()) } else { None }).or_else(|| self.take_news(&now, config)).or_else(|| if shown { self.updates.take_news() } else { None });
+        let news = self.connect.frame().or_else(|| self.sound.tube().and_then(|tube| tube.take_news())).or_else(|| self.free.take_news()).or_else(|| self.remote.take_news()).or_else(|| if hears { self.sound.own().take_added().map(|added| added.told()) } else { None }).or_else(|| self.take_news(&now)).or_else(|| if shown { self.updates.take_news() } else { None });
         if let Some(text) = said.or(news) {
             // With the panel up it is said at the panel's foot: the game's subtitle line lies across it.
             if shown && self.screen.is_some() {
@@ -365,6 +440,7 @@ impl Car {
             self.toast = None;
         }
         crate::rest::opened(opening, self.screen.as_ref());
+        self.show_widget(keyboard, on_phone, &now);
         self.catch_the_song(keyboard, config, on_phone);
         self.lines(config, &self.now());
     }
@@ -397,7 +473,7 @@ impl Car {
     fn way(&self) -> Way {
         if self.demo.is_some() {
             Way::Demo
-        } else if self.sound.is_window() {
+        } else if self.sound.is_window() || self.sound.local().is_some() {
             Way::None
         } else if self.sound.from() != App::NotUsed {
             Way::App
@@ -415,6 +491,7 @@ impl Car {
             Some(song) => {
                 vicehook::log(&format!("Spotify: queue: asked to add {}", song.title));
                 match self.sound.tube() {
+                    _ if let Some(local) = self.sound.local() => local.add(&song.uri).then(|| format!("Plays next: {}", song.title)),
                     Some(tube) => Some(tube.add(&song)),
                     None => self.remote.add(&song),
                 }
@@ -455,8 +532,11 @@ impl Car {
                 vicehook::log("debug: from now on a new painting replaces the picture the game draws from, as before the pictures took turns");
                 larp::sprite::replace_in_place(true);
             }
+            if asked.trim() == "local" {
+                vicehook::log(&format!("debug: tuning the car in to My music: {}", larp::tune_in(self.hashes[1])));
+            }
             if asked.trim() == "spotify" {
-                vicehook::log(&format!("debug: tuning the car in to Spotify: {}", larp::tune_in(self.hash)));
+                vicehook::log(&format!("debug: tuning the car in to Spotify: {}", larp::tune_in(self.hashes[0])));
                 // A test begins where a listener begins: on the first kind, nothing opened.
                 self.browser = self.browser_on(0);
             }
@@ -467,13 +547,33 @@ impl Car {
         let Some(radio) = radio.as_ref() else {
             return;
         };
-        let tuned = radio.tuned() == Some(self.hash);
+        let tuned_to = radio.tuned();
+        if tuned_to != std::mem::replace(&mut self.tuned_to, tuned_to)
+            && let Some(which) = tuned_to.and_then(|hash| self.hashes.iter().position(|ours| *ours == hash && hash != 0))
+            && self.hash != self.hashes[which]
+        {
+            self.take_station(which == 1);
+            // The rest of this look is the new station's: at the next one.
+            self.updated_at = None;
+            return;
+        }
+        let tuned = tuned_to == Some(self.hash);
+        let (in_car, on) = radio.plays(self.hash);
+        let was_on = self.is_on();
+        self.in_car = in_car;
+        if on {
+            self.on_at = Some(Instant::now());
+        }
+        if was_on != self.is_on() {
+            vicehook::log(if on { "Spotify: the radio is on, on this station" } else { "Spotify: the radio is off, or on another station" });
+        }
+        SPOTIFY_TUNED.store(tuned && self.sound.local().is_none(), Ordering::SeqCst);
+        LOCAL_TUNED.store(tuned && self.sound.local().is_some(), Ordering::SeqCst);
         if tuned != self.tuned {
             self.tuned = tuned;
-            SPOTIFY_TUNED.store(tuned, Ordering::SeqCst);
             vicehook::log(if tuned { "Spotify: tuned in" } else { "Spotify: tuned out" });
         }
-        let link = if self.demo.is_some() || self.sound.is_window() || self.sound.is_free() { Link::Ready } else { self.sound.link() };
+        let link = if self.demo.is_some() || self.sound.is_window() || self.sound.is_free() || self.sound.local().is_some() { Link::Ready } else { self.sound.link() };
         // The menu reads its lines when it opens: they are written again then, and once more when it surely stands
         // open, for it reads them anew only when the song's number changes under it.
         self.menu_since = if wheel_held { self.menu_since.or_else(|| Some(Instant::now())) } else { None };
@@ -496,10 +596,64 @@ impl Car {
         }
     }
 
+    /// A radio that is on plays the station to the player: without that nothing of ours is on the screen.
+    fn is_on(&self) -> bool {
+        self.on_at.is_some_and(|at| at.elapsed() < OFF_AFTER)
+    }
+
+    /// What plays, over the game's map while the player drives on the station: see `screen::Screen::widget`.
+    fn show_widget(&mut self, keyboard: &Keyboard, on_phone: bool, now: &Now) {
+        let wanted = self.prefs.widget && self.tuned && self.in_car && self.is_on() && !self.shown && !on_phone && !keyboard.is_down(keys::LEFT) && larp::hud_may_show();
+        #[cfg(feature = "robot")]
+        let wanted = wanted && !crate::perf::hides_widget();
+        self.widget_shown = false;
+        if let Some(screen) = self.screen.as_mut().filter(|_| wanted) {
+            let sprites = screen.widget(now, Look::of(&self.prefs), Instant::now());
+            if !sprites.is_empty() {
+                give(&screen.layers[screen::WIDGET], &mut self.widget);
+            }
+            if let Some((picture, _)) = self.widget.filter(|_| !sprites.is_empty()) {
+                self.widget_shown = true;
+                let [left, foot] = larp::hud::place("radio", sprites[0].area[3]).unwrap_or(screen::WIDGET_ELSEWHERE);
+                let [across, down] = shape();
+                for sprite in sprites {
+                    // The map keeps to the screen's left edge, however wide the game is.
+                    let [x, y, w, h] = sprite.area;
+                    let (x, y) = (left + x, foot + y);
+                    larp::sprite::draw(picture, [x / WIDTH * across, 0.5 + (y / HEIGHT - 0.5) * down, w / WIDTH * across, h / HEIGHT * down], sprite.color, sprite.part);
+                }
+            }
+        }
+        larp::hud::settle();
+        crate::rest::widget(self.widget_shown, self.screen.as_mut(), &mut self.widget);
+    }
+
+    /// What of ours is on the screen, in a word: for `perf`.
+    #[cfg(feature = "robot")]
+    pub fn on_screen(&self) -> &'static str {
+        match (self.shown, self.stay.is_inside(), self.widget_shown, self.tuned && self.is_on()) {
+            (true, true, ..) => "panel",
+            (true, false, ..) => "bar",
+            (_, _, true, _) => "widget",
+            (_, _, _, true) => "playing",
+            _ => "off",
+        }
+    }
+
+    /// What the bar under the radio menu says while nothing plays.
+    fn idle_words(&self, now: &Now, config: &Config) -> String {
+        if self.browser.choosing.is_some() && self.browser.first_choice {
+            return "Choose where your music comes from".to_string();
+        }
+        let link = if self.demo.is_some() || self.sound.is_window() || self.sound.is_free() || self.sound.local().is_some() { Link::Ready } else { self.sound.link() };
+        first_line(now, &link, &config.spotify_device)
+    }
+
     /// Has the game draw the panel under the radio menu.
     fn show(&mut self, keyboard: &Keyboard, config: &Config, now: &Now) {
         let (library, side) = (self.lists(), self.side());
         let account = self.account_rows();
+        let idle = self.idle_words(now, config);
         let Some(screen) = &mut self.screen else {
             return;
         };
@@ -517,12 +671,16 @@ impl Car {
         let now = &Now { shuffle: screen.player.modes.map_or(now.shuffle, |modes| modes.shuffle), ..now.clone() };
         // The settings' rows are put together only while they are in view.
         let mut lines = match self.browser.tab {
+            SETTINGS if let Some(local) = self.sound.local() => {
+                let all = screen::lines(&local.rows(&hints.take), &self.prefs);
+                all.into_iter().enumerate().filter(|(at, _)| *at < ACCOUNT_ROWS || prefs::LOCAL_ROWS.contains(&(at - ACCOUNT_ROWS))).map(|(_, line)| line).collect()
+            }
             SETTINGS if self.sound.is_window() => screen::lines(&ytmusic::rows(self.sound.tube().is_some_and(|tube| tube.signed_in()), &hints.take), &self.prefs),
             SETTINGS if self.sound.is_free() => screen::lines(&free::rows(self.free.count(), self.sound.tube_itself().is_some_and(|tube| tube.in_spotify()), &hints.take), &self.prefs),
             SETTINGS => screen::lines(&self.connect.rows(&hints.take), &self.prefs),
             _ => Vec::new(),
         };
-        if let (Some(line), Some(ready)) = (lines.get_mut(account + prefs::UPDATES_ROW), self.updates.ready()) {
+        if self.sound.local().is_none() && let (Some(line), Some(ready)) = (lines.get_mut(account + prefs::UPDATES_ROW), self.updates.ready()) {
             line.about = ready;
         }
         if let Some(line) = lines.get_mut(account + prefs::PLAYER_ROW)
@@ -534,24 +692,27 @@ impl Car {
             let station = Station { sound: &self.sound, connect: &self.connect, library: &self.library, elsewhere: screen.player.elsewhere.clone(), tuned: self.tuned, demo: self.demo.is_some() };
             screen.checks = self.checker.lines(&station, &hints.take, &config.spotify_device, self.browser.check == At::Page, Instant::now());
         }
-        let sprites = screen.panel(&self.browser, &library, now, &hints, &lines, Look::of(&self.prefs));
-        for (layer, held) in screen.layers.iter().zip(&mut self.pictures) {
-            if held.is_none_or(|(_, version)| version != layer.version) {
+        // Until the listener goes in, a small bar is all there is.
+        let look = Look::of(&self.prefs);
+        let mut sprites = if self.stay.is_inside() { screen.panel(&self.browser, &library, now, &hints, &lines, look) } else { Vec::new() };
+        if pad && !sprites.is_empty() {
+            sprites.extend(screen.over_the_stations());
+        }
+        // And for the frame or two in which its first page is still being painted.
+        if sprites.is_empty() {
+            sprites = screen.bar(now, pad, &hints, &idle, look);
+        }
+        for (number, (layer, held)) in screen.layers.iter().zip(&mut self.pictures).enumerate() {
+            // Only what is drawn from is handed over: the bar does not cost the page.
+            if sprites.iter().any(|sprite| sprite.layer == number) {
                 let started = Instant::now();
-                let picture = Picture::set(layer.name, layer.canvas.width, layer.canvas.height, &layer.canvas.pixels);
-                if config.debug {
-                    vicehook::log(&format!("Spotify: {} of {} x {} given to the game in {:.1} ms: {}", layer.name, layer.canvas.width, layer.canvas.height, started.elapsed().as_secs_f64() * 1000.0, picture.is_some()));
-                }
-                // Not taken now (the game still draws from every picture of the layer): the one held
-                // stays on the screen and the painting is offered again at the next frame.
-                if let Some(picture) = picture {
-                    *held = Some((picture, layer.version));
+                if give(layer, held) && config.debug {
+                    vicehook::log(&format!("Spotify: {} of {} x {} given to the game in {:.1} ms", layer.name, layer.canvas.width, layer.canvas.height, started.elapsed().as_secs_f64() * 1000.0));
                 }
             }
         }
         // The panel is laid out for 16 to 9: on a wider game it keeps its shape in the middle.
-        let shape = keys::game_shape() / (WIDTH / HEIGHT);
-        let (across, down) = if shape >= 1.0 { (1.0 / shape, 1.0) } else { (1.0, shape) };
+        let [across, down] = shape();
         let strength = self.stay.strength(Instant::now());
         for sprite in sprites {
             let Some((picture, _)) = self.pictures[sprite.layer] else {
@@ -590,7 +751,15 @@ impl Car {
         phone.first = !self.prefs.chosen && self.demo.is_none() && !self.library.connected();
         let asked = phone.frame(keyboard, config, &library, now, Look::of(&self.prefs), self.tuned);
         // The tile that was opened says which service is wanted.
-        if let Some(tube) = phone.take_wanted().map(|which| which == 1)
+        let wanted = phone.take_wanted();
+        // The phone's tiles are Spotify and YouTube Music.
+        if wanted.is_some() && self.sound.local().is_some() {
+            self.take_station(false);
+        }
+        let Some(phone) = &mut self.phone else {
+            return false;
+        };
+        if let Some(tube) = wanted.map(|which| which == 1)
             && tube != self.prefs.window()
             && !phone.first
             && self.demo.is_none()
@@ -686,7 +855,7 @@ impl Car {
         if let Asked::Chip(_) | Asked::Device(_) = asked {
             vicehook::log(&format!("Spotify: panel: {asked:?}"));
         }
-        if let Some(said) = self.ask_tube(&asked) {
+        if let Some(said) = self.ask_local(&asked).or_else(|| self.ask_tube(&asked)) {
             return Some(said);
         }
         // Shuffle is one thing, on its chip and on an opened playlist's button.
@@ -763,7 +932,11 @@ impl Car {
             Asked::Play { .. } if self.sound.from() != App::NotUsed => Some(crate::setup::PLAYER_LEFT.to_string()),
             Asked::Play { uri, context, title } => {
                 vicehook::log(&format!("Spotify: picked {title} ({uri}){}", context.as_ref().map(|context| format!(" in {context}")).unwrap_or_default()));
-                if let Some(tube) = self.sound.tube() {
+                if let Some(local) = self.sound.local() {
+                    if !local.play(&uri, context.as_deref()) {
+                        return Some("That song is not there any more".to_string());
+                    }
+                } else if let Some(tube) = self.sound.tube() {
                     let library = self.lists();
                     let whole = context.clone().unwrap_or_else(|| uri.clone());
                     let head = self.browser.detail.as_ref().map(|detail| detail.head.clone()).filter(|head| head.uri == whole).or_else(|| library.named(&whole)).filter(|_| context.is_some() || !uri.contains(":track:"));
@@ -803,7 +976,15 @@ impl Car {
 
     /// The row of the settings numbered `row` was taken: a step of the account, or a setting's next value.
     fn set(&mut self, row: usize) -> Option<String> {
-        if row == self.account_rows() + prefs::SOURCE_ROW {
+        if let Some(local) = self.sound.local().filter(|_| row < ACCOUNT_ROWS) {
+            if row == 0 {
+                return Some(local.take_folder(crate::clipboard::text().as_deref()));
+            }
+            local.read_again();
+            return Some("Looking through the folder again".to_string());
+        }
+        if self.sound.local().is_none() && row == self.account_rows() + prefs::SOURCE_ROW {
+
             (self.browser.choosing, self.browser.first_choice) = (Some(self.prefs.source), false);
             return None;
         }
@@ -825,9 +1006,11 @@ impl Car {
         if row < self.account_rows() {
             return Some(self.connect.take());
         }
-        let said = self.prefs.step(row - self.account_rows())?;
+        let said = self.prefs.step(*self.settings().get(row - self.account_rows())?)?;
         crate::limit::choose(self.prefs.player);
-        self.take_source();
+        if self.sound.local().is_none() {
+            self.take_source();
+        }
         if !self.prefs.save(&self.prefs_file) {
             vicehook::log(&format!("Spotify: settings: could not be written to {}", self.prefs_file.display()));
         }
@@ -860,7 +1043,7 @@ impl Car {
         }
         self.telling = true;
         // A pad only the loader sees would be read back here with the Left that is made up.
-        if self.ways.is_some_and(|ways| ways.serve(pad)) && (!pad || keyboard.pad_from_windows()) {
+        if self.ways.is_some_and(|ways| ways.serve(pad)) && (!pad || keyboard.pad_is_our_own()) {
             crate::hold::ask(told, pad);
         } else if told.menu || told.hidden & crate::hold::LEFT != 0 {
             // No way to tell the game that much: its menu closes, and the panel's buttons are kept from it.
@@ -897,7 +1080,7 @@ impl Car {
             y: fresh.contains(&keys::PAD_Y) || stands_in(0x46),
             toggle,
         };
-        let facts = stay::Facts { tuned: self.tuned && self.screen.is_some(), in_car: !self.stay.asks_for_the_car(toggle) || can_hear(), on_phone, lasts: self.prefs.stay() };
+        let facts = stay::Facts { tuned: self.tuned && self.is_on() && self.screen.is_some(), in_car: !self.stay.asks_for_the_car(toggle) || can_hear(), on_phone, lasts: self.prefs.stay() };
         let library = self.lists();
         self.stay.frame(&mut self.browser, &library, &input, facts, now)
     }
@@ -955,7 +1138,7 @@ impl Car {
     }
 
     /// What the listener is told without having pressed anything: just tuned in, or the next item began.
-    fn take_news(&mut self, now: &Now, config: &Config) -> Option<String> {
+    fn take_news(&mut self, now: &Now) -> Option<String> {
         let state = Some((now.uri.clone(), self.tuned));
         let before = std::mem::replace(&mut self.seen, state.clone())?;
         if !self.tuned || Some(&before) == state.as_ref() || now.uri.is_empty() {
@@ -963,9 +1146,11 @@ impl Car {
         }
         let (uri, tuned) = before;
         if !tuned {
-            return Some(format!("{}  -  {}", self.station(config), place(now)));
+            // The station's name is put before it where it is shown.
+            return Some(place(now));
         }
-        (uri != now.uri).then(|| place(now))
+        // The widget says it where there is one: not twice.
+        (uri != now.uri && !self.widget_shown).then(|| place(now))
     }
 
     fn say(&mut self, text: &str) {
@@ -1063,6 +1248,27 @@ impl Car {
         }
         crate::search::typed(key).is_some_and(|typed| self.browser.search.key(typed, &self.library))
     }
+}
+
+/// Hands the layer's picture to the game when it was painted anew: gives whether it was taken. Not taken now (the
+/// game still draws from every picture of the layer), the one held stays on the screen and the painting is
+/// offered again at the next frame.
+fn give(layer: &screen::Layer, held: &mut Option<(Picture, u32)>) -> bool {
+    // Without pixels it is being painted anew.
+    if held.is_some_and(|(_, version)| version == layer.version) || layer.canvas.rested() {
+        return false;
+    }
+    let picture = Picture::set(layer.name, layer.canvas.width, layer.canvas.height, &layer.canvas.pixels);
+    if let Some(picture) = picture {
+        *held = Some((picture, layer.version));
+    }
+    picture.is_some()
+}
+
+/// How much of the game's width and height what is laid out for 16 to 9 takes.
+fn shape() -> [f32; 2] {
+    let shape = keys::game_shape() / (WIDTH / HEIGHT);
+    if shape >= 1.0 { [1.0 / shape, 1.0] } else { [1.0, shape] }
 }
 
 /// The listener has something on to hear the station through: see `listen`.

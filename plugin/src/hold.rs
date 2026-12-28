@@ -12,24 +12,30 @@
 //! the loader, past all of this.
 
 use std::ffi::{CStr, c_char, c_void};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU8, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// What was asked for holds this long.
 const STALE: Duration = Duration::from_millis(200);
+/// What SDL gave the runner is the pad as it stands for this long; a runner asks many times a second.
+const SEEN_FOR: Duration = Duration::from_millis(500);
 
 /// The pad's buttons as XInput's bits.
 pub const UP: u16 = 0x0001;
 pub const DOWN: u16 = 0x0002;
 pub const LEFT: u16 = 0x0004;
 pub const RIGHT: u16 = 0x0008;
+/// The right stick pressed in.
+pub const RS: u16 = 0x0080;
+pub const LB: u16 = 0x0100;
+pub const RB: u16 = 0x0200;
 pub const A: u16 = 0x1000;
 pub const B: u16 = 0x2000;
 pub const X: u16 = 0x4000;
 pub const Y: u16 = 0x8000;
 /// The same as a keyboard's keys, and as SDL numbers a gamepad's buttons.
 const KEYS: [(u16, i32); 6] = [(UP, 0x26), (DOWN, 0x28), (LEFT, 0x25), (RIGHT, 0x27), (A, 0x0D), (B, 0x08)];
-const SDL: [(u16, i32); 8] = [(A, 0), (B, 1), (X, 2), (Y, 3), (UP, 11), (DOWN, 12), (LEFT, 13), (RIGHT, 14)];
+const SDL: [(u16, i32); 11] = [(A, 0), (B, 1), (X, 2), (Y, 3), (RS, 8), (LB, 9), (RB, 10), (UP, 11), (DOWN, 12), (LEFT, 13), (RIGHT, 14)];
 
 /// What the game does not see of the right stick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -63,6 +69,26 @@ static MENU_KEY: AtomicBool = AtomicBool::new(false);
 static STICK: AtomicU8 = AtomicU8::new(0);
 static TRIGGERS: AtomicBool = AtomicBool::new(false);
 static ASKED_AT: AtomicU64 = AtomicU64::new(0);
+
+/// The pad as the runner's SDL last gave it, before anything was edited, and when. A pad Windows' XInput does
+/// not have (a DualSense, a Switch pad) is read here from what the runner itself is told.
+static SEEN_BUTTONS: AtomicU16 = AtomicU16::new(0);
+static SEEN_AXES: [AtomicI16; 6] = [const { AtomicI16::new(0) }; 6];
+static SEEN_AT: AtomicU64 = AtomicU64::new(0);
+
+/// Buttons as XInput's bits, how far LT and RT are pulled (of 255), the right stick (right and up are more).
+pub type Seen = (u16, u8, u8, [i16; 2]);
+
+/// The pad as the runner's SDL has it. None when the runner has not asked SDL for one lately.
+pub fn seen() -> Option<Seen> {
+    let at = SEEN_AT.load(Ordering::Acquire);
+    if at == 0 || now().saturating_sub(at) > SEEN_FOR.as_millis() as u64 {
+        return None;
+    }
+    let axis = |number: usize| SEEN_AXES[number].load(Ordering::Relaxed);
+    let pulled = |number: usize| (axis(number).max(0) / 128) as u8;
+    Some((SEEN_BUTTONS.load(Ordering::Relaxed), pulled(4), pulled(5), [axis(2), axis(3).saturating_neg()]))
+}
 
 static SDL_REAL: AtomicUsize = AtomicUsize::new(0);
 static AXIS_REAL: AtomicUsize = AtomicUsize::new(0);
@@ -150,6 +176,12 @@ struct State {
 extern "C" fn sdl_button(pad: *mut c_void, button: i32) -> bool {
     let real: SdlButton = unsafe { std::mem::transmute(SDL_REAL.load(Ordering::Acquire)) };
     let down = real(pad, button);
+    if !pad.is_null() {
+        if let Some((bit, _)) = SDL.iter().find(|(_, number)| *number == button) {
+            if down { SEEN_BUTTONS.fetch_or(*bit, Ordering::Relaxed) } else { SEEN_BUTTONS.fetch_and(!bit, Ordering::Relaxed) };
+        }
+        SEEN_AT.store(now(), Ordering::Release);
+    }
     #[cfg(feature = "robot")]
     let down = if crate::robot::on() { SDL.iter().any(|(bit, number)| *number == button && crate::robot::state().1 & bit != 0) } else { down };
     match SDL.iter().find(|(_, number)| *number == button) {
@@ -161,6 +193,9 @@ extern "C" fn sdl_button(pad: *mut c_void, button: i32) -> bool {
 extern "C" fn sdl_axis(pad: *mut c_void, axis: i32) -> i16 {
     let real: SdlAxis = unsafe { std::mem::transmute(AXIS_REAL.load(Ordering::Acquire)) };
     let value = real(pad, axis);
+    if let Some(seen) = SEEN_AXES.get(axis as usize).filter(|_| !pad.is_null()) {
+        seen.store(value, Ordering::Relaxed);
+    }
     #[cfg(feature = "robot")]
     let value = if crate::robot::on() { if axis >= 4 { i16::from(crate::robot::state().2[axis as usize & 1]) * 128 } else { match axis { 2 => crate::robot::stick()[0], 3 => -crate::robot::stick()[1], _ => 0 } } } else { value };
     match axis {

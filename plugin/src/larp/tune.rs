@@ -53,8 +53,17 @@ pub const KNOWN: [Signature; 8] = [
     (CAR_CHANGE, [0x48, 0x83, 0xec, 0x38, 0x4c, 0x8b, 0x4a, 0x10]),
 ];
 
-/// The station the radio of the car the player sits in is playing, in whichever seat: None on foot and
-/// with that radio off. Script thread only.
+/// Whether the radio of the car the player sits in is switched on: `AUDIO::_GET_ENTITY_RADIO_IS_ON(entity) -> bool`.
+/// With it off the car still names its last station. Script thread only.
+pub fn car_is_on() -> bool {
+    const IS_ON: u64 = 0x2D6C_7D8A_7350_6B74;
+    let ped = vicehook::native(PLAYER, &[]);
+    let vehicle = if ped == [0; 2] { ped } else { vicehook::native(VEHICLE_OF, &[ped[0], ped[1], NO]) };
+    vehicle != [0; 2] && vicehook::native(IS_ON, &[vehicle[0], vehicle[1]])[0] & 0xFF != 0
+}
+
+/// The station the radio of the car the player sits in is on, in whichever seat, switched off too: None on
+/// foot. Script thread only.
 pub fn in_car() -> Option<u32> {
     let ped = vicehook::native(PLAYER, &[]);
     if ped == [0; 2] {
@@ -65,6 +74,14 @@ pub fn in_car() -> Option<u32> {
         return None;
     }
     Some(vicehook::native(RADIO_OF, &[vehicle[0], vehicle[1]])[0] as u32).filter(|station| *station != 0)
+}
+
+/// No cutscene plays and the picture is not faded out: `CAMERA::IS_SCREEN_FADED_OUT() -> bool`,
+/// `ANIMSCENE::_IS_CUTSCENE_PLAYING() -> bool`. Script thread only.
+pub fn hud_may_show() -> bool {
+    const FADED_OUT: u64 = 0x20D0_07B8_0AB8_D37F;
+    const CUTSCENE: u64 = 0x5729_0336_25ED_A6F2;
+    [FADED_OUT, CUTSCENE].iter().all(|native| vicehook::native(*native, &[])[0] & 0xFF == 0)
 }
 
 /// Whether the radio the player carries, heard through headphones, is on. Script thread only.

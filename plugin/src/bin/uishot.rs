@@ -43,6 +43,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     // With a PlayStation pad's signs.
     spotify_radio::sony::SHOWN.store(std::env::var_os("UISHOT_SONY").is_some(), Ordering::Relaxed);
+    if args.len() == 6 && args[1] == "local" {
+        return local(&args[2], &args[3], Path::new(&args[4]), &args[5]);
+    }
     if args.len() != 5 && args.len() != 6 {
         eprintln!("usage: uishot <login file, or the word demo> <covers folder> <backdrop.png> <out folder>");
         std::process::exit(1);
@@ -59,8 +62,9 @@ fn main() {
         std::thread::spawn(move || covers.run(&STOP));
     }
     {
-        let library = library.clone();
+        let (library, more) = (library.clone(), library.clone());
         std::thread::spawn(move || library.run(&STOP));
+        std::thread::spawn(move || more.run_more(&STOP));
     }
     let backdrop = image::open(&args[3]).expect("the backdrop").resize_exact(WIDTH as u32, HEIGHT as u32, image::imageops::FilterType::Triangle).to_rgba8();
     let under = Canvas { width: WIDTH as u32, height: HEIGHT as u32, pixels: backdrop.into_raw() };
@@ -248,6 +252,21 @@ fn main() {
             }
             println!("on {:?}", grid::stop(browser, &library));
         };
+        let playing = Now { volume: 62, ..playing.clone() };
+        // The bar while the menu is only held open, and the widget over the map.
+        let look = Look::of(&prefs);
+        for (name, now, with_pad, said) in [("n01-bar", playing.clone(), true, ""), ("n02-bar-keyboard", playing.clone(), false, ""), ("n02b-bar-said", Now { paused: true, ..playing.clone() }, true, "Volume 62"), ("n02c-bar-nothing", Now { paused: true, ..Now::default() }, true, "")] {
+            let mut hints = if with_pad { pad.clone() } else { keyboard.clone() };
+            hints.said = said.into();
+            let sprites = settle(&mut screen, &|screen| screen.bar(&now, with_pad, &hints, "Pick something to play", look));
+            save(name, &screen, &sprites);
+        }
+        let start = Instant::now();
+        for (name, now, after) in [("w01-widget-song", playing.clone(), 2), ("w02-widget-line", playing.clone(), 60), ("w03-widget-paused", Now { paused: true, ..playing.clone() }, 60), ("w04-widget-long", Now { uri: "x".into(), title: "Flower In A Hurricane (feat. Tame Impala, SZA, King Gizzard)".into(), ..playing.clone() }, 12)] {
+            screen.widget(&now, look, start);
+            let sprites = settle(&mut screen, &|screen| over_the_map(screen.widget(&now, look, start + Duration::from_secs(after))));
+            save(name, &screen, &sprites);
+        }
         let mut shoot = |name: &str, browser: &Browser, hints: &Hints, foot: Foot| {
             screen.stay = foot;
             let sprites = settle(&mut screen, &|screen| screen.panel(browser, &library, &playing, hints, &connected, Look::of(&prefs)));
@@ -255,9 +274,6 @@ fn main() {
         };
         spotify_radio::search::configure(300, true);
         let mut browser = Browser::on(spotify_radio::browse::HOME, connected.len());
-        browser.look();
-        shoot("n01-menu-held", &browser, &pad, Foot::Peek { pad: true });
-        shoot("n02-menu-held-keyboard", &browser, &keyboard, Foot::Peek { pad: false });
         browser.enter();
         shoot("n03-gone-in", &browser, &pad, inside(true));
         walk(&mut browser, &[Down, Down, Down, Right, Right]);
@@ -491,6 +507,14 @@ fn main() {
         let sprites = settle(&mut screen, &|screen| screen.panel(&browser, &library, &playing, &pad, &connected, Look::of(&prefs)));
         save(name, &screen, &sprites);
     }
+    // Every row of it, and one slid to its end.
+    for (number, line) in spotify_radio::grid::home_lines(&spotify_radio::browse::home(&library)).into_iter().enumerate() {
+        browser = Browser::on(spotify_radio::browse::HOME, connected.len());
+        let at = if number == 3 { line.first + line.len - 1 } else { line.first + 1 };
+        (0..at).for_each(|_| drop(browser.press(Key::Next, &library)));
+        let sprites = settle(&mut screen, &|screen| screen.panel(&browser, &library, &playing, &pad, &connected, Look::of(&prefs)));
+        save(&format!("h{number:02}"), &screen, &sprites);
+    }
     browser = Browser::on(spotify_radio::browse::HOME, connected.len());
     browser.press(Key::Next, &library);
     browser.press(Key::Take, &library);
@@ -574,4 +598,90 @@ fn main() {
     let sprites = settle(&mut screen, &|screen| screen.panel(&Browser::default(), &library, &playing, &said, &connected, Look::of(&prefs)));
     save("14-said", &screen, &sprites);
     STOP.store(true, Ordering::SeqCst);
+}
+
+/// uishot local <music folder> <backdrop.png> <out folder> <data folder>   the station of the listener's own files
+fn local(music: &str, backdrop: &str, out: &Path, data: &str) {
+    use spotify_radio::browse::{ALBUMS, HOME, LOCAL, PLAYLISTS, SETTINGS};
+    use spotify_radio::local::{self, Local};
+    let own = Arc::new(Local::new(music.into(), Path::new(data), |text| println!("{text}")));
+    let library = Arc::new(Library::of_local(own.clone(), |_| {}));
+    let covers = Arc::new(Covers::new(Path::new(data).join("covers")));
+    let (playing, listing, fetching) = (own.clone(), library.clone(), covers.clone());
+    std::thread::spawn(move || playing.run(&STOP));
+    std::thread::spawn(move || listing.run(&STOP));
+    std::thread::spawn(move || fetching.run(&STOP));
+    while own.count().is_none() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    local::choose(true);
+    std::fs::create_dir_all(out).expect("the out folder");
+    std::fs::write(out.join("tile.png"), local::tile().expect("a tile")).expect("saving");
+    // Every song is opened and heard: what the game would be given.
+    let all = own.playlists();
+    for song in own.tracks(&all[0].uri) {
+        own.play(&song.uri, Some(&all[0].uri));
+        let (mut most, mut heard) = (0, 0);
+        for _ in 0..400 {
+            let mut out = [0i16; 960];
+            own.fill(&mut out, true);
+            most = most.max(out.iter().map(|sample| sample.unsigned_abs()).max().unwrap_or(0));
+            heard += out.iter().filter(|sample| **sample != 0).count() / 2;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        println!("{:28} {:20} {:6.1} s  loudest {most:5}  {heard} frames heard  cover {}", song.title, song.by, own.now().length, !song.image.is_empty());
+    }
+    let backdrop = image::open(backdrop).expect("the backdrop").resize_exact(WIDTH as u32, HEIGHT as u32, image::imageops::FilterType::Triangle).to_rgba8();
+    let under = Canvas { width: WIDTH as u32, height: HEIGHT as u32, pixels: backdrop.into_raw() };
+    let mut screen = Screen::new(covers.clone()).expect("a font");
+    let prefs = Prefs::first(true, 3.0);
+    let lines: Vec<_> = screen::lines(&own.rows("A"), &prefs).into_iter().enumerate().filter(|(at, _)| *at < 2 || spotify_radio::prefs::LOCAL_ROWS.contains(&(at - 2))).map(|(_, line)| line).collect();
+    let look = Look { ground: 205, accent: [30, 215, 96, 255] };
+    let drive = &own.playlists()[1];
+    let songs = own.tracks(&drive.uri);
+    own.play(&songs[1].uri, Some(&drive.uri));
+    let mut hints = Hints::pad();
+    let mut picture = |name: &str, browser: &Browser, hints: &Hints, what: u8| {
+        let began = Instant::now();
+        let mut sprites = Vec::new();
+        while began.elapsed() < Duration::from_millis(1500) {
+            screen.player = own.view();
+            sprites = match what {
+                0 => screen.panel(browser, &library, &own.now(), hints, &lines, look),
+                1 => screen.bar(&own.now(), true, hints, "", look),
+                _ => over_the_map(screen.widget(&own.now(), look, Instant::now())),
+            };
+            own.fill(&mut [0; 960], true);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let frame = preview(&under, &screen.layers, &sprites);
+        image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels).expect("a frame").save(out.join(format!("{name}.png"))).expect("saving");
+    };
+    for (name, tab) in [("home", HOME), ("folders", PLAYLISTS), ("albums", ALBUMS), ("settings", SETTINGS)] {
+        let mut browser = Browser::on(tab, lines.len());
+        browser.only(&LOCAL);
+        browser.enter();
+        picture(name, &browser, &hints, 0);
+        if tab == PLAYLISTS {
+            browser.press(Key::Next, &library);
+            browser.press(Key::Take, &library);
+            browser.press(Key::Next, &library);
+            browser.press(Key::Next, &library);
+            picture("songs", &browser, &hints, 0);
+            own.toggle_shuffle();
+            hints.said = "Shuffle on".into();
+            picture("shuffled", &browser, &hints, 0);
+            hints.said = String::new();
+            own.toggle_shuffle();
+        }
+    }
+    picture("bar", &Browser::on(HOME, 0), &hints, 1);
+    picture("widget", &Browser::on(HOME, 0), &hints, 2);
+    STOP.store(true, Ordering::SeqCst);
+}
+
+/// The widget's sprites where the game's stack puts them on a 1920 x 1080 screen.
+fn over_the_map(mut sprites: Vec<Sprite>) -> Vec<Sprite> {
+    sprites.iter_mut().for_each(|sprite| (sprite.area[0], sprite.area[1]) = (sprite.area[0] + 32.0, sprite.area[1] + 876.0));
+    sprites
 }

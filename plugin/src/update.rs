@@ -262,6 +262,10 @@ impl Place {
         if self.plugin.components().any(|part| part.as_os_str().eq_ignore_ascii_case("vicemods")) {
             return Some("Vice Mods VI looks after this plugin".into());
         }
+        // aVIary goes by the hash of every file it placed, and going back a version there needs them unchanged.
+        if std::env::var_os("LOCALAPPDATA").is_some_and(|local| of_aviary(&Path::new(&local).join("aviary"), &self.plugin)) {
+            return Some("aVIary looks after this plugin".into());
+        }
         // Mod managers keep the files in a folder of their own and link to them.
         if std::fs::symlink_metadata(&self.plugin).is_ok_and(|about| about.file_type().is_symlink()) || links(&self.plugin) != Some(1) {
             return Some("the plugin's file is a mod manager's".into());
@@ -329,6 +333,53 @@ impl Place {
         {
             save(NOTES, format!("{TITLE}{version}{}\n{rest}", if first.ends_with('\r') { "\r" } else { "" }));
         }
+    }
+}
+
+/// Whether aVIary placed the plugin: `config.json` in its folder names the installs it looks after with their id and
+/// folder, `state/<id>.json` the files it put into each.
+fn of_aviary(aviary: &Path, plugin: &Path) -> bool {
+    let json = |file: PathBuf| std::fs::read(file).ok().and_then(|bytes| serde_json::from_slice::<Value>(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)).ok());
+    let plain = |path: &str| path.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    let plugin = plain(&plugin.to_string_lossy());
+    let Some(name) = plugin.rsplit('/').next().map(|name| format!("/plugins/{name}")) else {
+        return false;
+    };
+    let Some(config) = json(aviary.join("config.json")) else {
+        return false;
+    };
+    std::fs::read_dir(aviary.join("state")).into_iter().flatten().flatten().map(|file| file.path()).filter(|file| file.extension().is_some_and(|kind| kind == "json")).any(|file| {
+        let id = file.file_stem().map(|id| id.to_string_lossy().to_string()).unwrap_or_default();
+        folders_of(&config, &id).iter().any(|folder| plugin.starts_with(&format!("{}/", plain(folder)))) && json(file).is_some_and(|state| any_text(&state, &|text| plain(text).ends_with(&name)))
+    })
+}
+
+/// Every text beside the id `id` in `config`: the folder is among them, whatever it is called there.
+fn folders_of(config: &Value, id: &str) -> Vec<String> {
+    match config {
+        Value::Array(all) => all.iter().flat_map(|one| folders_of(one, id)).collect(),
+        Value::Object(fields) => {
+            let its = fields.values().any(|field| field.as_str() == Some(id));
+            fields
+                .iter()
+                .flat_map(|(name, field)| match field {
+                    Value::String(text) if (its || name == id) && text.len() > 3 => vec![text.clone()],
+                    Value::Object(of) if name == id => of.values().filter_map(|field| field.as_str()).filter(|text| text.len() > 3).map(String::from).collect(),
+                    field => folders_of(field, id),
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Whether any name or text in `value` is one `is` wants.
+fn any_text(value: &Value, is: &dyn Fn(&str) -> bool) -> bool {
+    match value {
+        Value::String(text) => is(text),
+        Value::Array(all) => all.iter().any(|one| any_text(one, is)),
+        Value::Object(fields) => fields.iter().any(|(name, field)| is(name) || any_text(field, is)),
+        _ => false,
     }
 }
 

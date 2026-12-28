@@ -19,6 +19,13 @@ pub const SETTINGS: usize = 4;
 pub const TILE_COLUMNS: usize = 4;
 pub const TILE_ROWS: usize = 2;
 pub const SHELF: usize = 6;
+/// A row of Home holds this many cards at most; the row slides under the listener, with these in view: covers, and the
+/// wide cards of the next episodes.
+pub const HOME_MOST: usize = 10;
+pub const COVERS_SEEN: usize = 5;
+pub const WIDE_SEEN: usize = 2;
+pub const NEXT_EPISODES: &str = "The next episode awaits";
+pub const FAVOURITES: &str = "Your favourite artists";
 /// Covers in a row of the grid, rows of the grid in view, rows of a list in view.
 pub const COLUMNS: usize = 5;
 pub const GRID_ROWS: usize = 2;
@@ -33,6 +40,9 @@ pub const NO_LIBRARY: [usize; 2] = [HOME, SETTINGS];
 /// Those of Spotify without Premium: there is no login to search or to list a library with.
 pub const FREE: [usize; 3] = [HOME, PLAYLISTS, SETTINGS];
 
+/// Those of the listener's own files.
+pub const LOCAL: [usize; 4] = [HOME, PLAYLISTS, ALBUMS, SETTINGS];
+
 /// A part of Home: the tiles at its top (they have no title), or a titled row of covers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shelf {
@@ -40,18 +50,46 @@ pub struct Shelf {
     pub cards: Vec<Entry>,
 }
 
+impl Shelf {
+    /// Whether its cards are the wide ones, that say what an episode is about.
+    pub fn wide(&self) -> bool {
+        self.title == NEXT_EPISODES
+    }
+
+    /// How many of its cards are in view side by side.
+    pub fn seen(&self) -> usize {
+        if self.title.is_empty() {
+            TILE_COLUMNS
+        } else if crate::ytmusic::chosen() {
+            SHELF
+        } else if self.wide() {
+            WIDE_SEEN
+        } else {
+            COVERS_SEEN
+        }
+    }
+}
+
 /// Home, as far as its lists are known: what was played lately as tiles (while that is not known, the
 /// playlists stand in), what was played before that, then the first of each kind of the library.
 pub fn home(library: &Library) -> Vec<Shelf> {
     let tiles = TILE_COLUMNS * TILE_ROWS;
-    let first = |source: &Source| library.get(source).rows.iter().take(SHELF).cloned().collect::<Vec<_>>();
+    let most = if crate::ytmusic::chosen() { SHELF } else { HOME_MOST };
+    let first = |source: &Source| library.get(source).rows.iter().take(most).cloned().collect::<Vec<_>>();
     let recent = library.recent().rows.clone();
     let mut playlists: Vec<Entry> = library.liked_songs().map(liked).into_iter().chain(library.get(&Source::Playlists).rows.iter().cloned()).collect();
     let mut shelves = Vec::new();
+    if library.local().is_some() {
+        let albums = first(&Source::Albums);
+        let more = playlists.split_off(most.min(playlists.len())).into_iter().take(most).collect();
+        shelves.extend([("Your folders", playlists), ("Your albums", albums), ("More folders", more)].map(|(title, cards)| Shelf { title, cards }));
+        shelves.retain(|shelf| !shelf.cards.is_empty());
+        return shelves;
+    }
     if library.free().is_some() {
         let mut cards = vec![crate::free::add_card()];
         cards.append(&mut playlists);
-        for (title, cards) in ["Your playlists", "More playlists", "Even more playlists"].into_iter().zip(cards.chunks(SHELF)) {
+        for (title, cards) in ["Your playlists", "More playlists", "Even more playlists"].into_iter().zip(cards.chunks(most)) {
             shelves.push(Shelf { title, cards: cards.to_vec() });
         }
         return shelves;
@@ -67,20 +105,78 @@ pub fn home(library: &Library) -> Vec<Shelf> {
         shelves.retain(|shelf: &Shelf| !shelf.cards.is_empty());
         return shelves;
     }
+    let further = library.more();
     if recent.is_empty() {
         let rest = playlists.split_off(tiles.min(playlists.len()));
         shelves.push(Shelf { title: "", cards: std::mem::replace(&mut playlists, rest) });
     } else {
-        shelves.push(Shelf { title: "", cards: recent.iter().take(tiles).cloned().collect() });
-        shelves.push(Shelf { title: "Recently played", cards: recent.iter().skip(tiles).take(SHELF).cloned().collect() });
+        // The liked songs lead the tiles, as on Spotify's own Home.
+        let liked = playlists.first().filter(|first| kind_of(&first.uri) == Kind::Liked).cloned();
+        let mut top: Vec<Entry> = liked.into_iter().collect();
+        top.extend(recent.iter().filter(|card| kind_of(&card.uri) != Kind::Liked).take(tiles - top.len()).cloned());
+        let rest: Vec<Entry> = recent.iter().chain(&playlists).filter(|card| !top.iter().any(|tile| tile.uri == card.uri)).cloned().collect();
+        let faces: &[Entry] = further.iter().find(|(title, _)| title == FAVOURITES).map_or(&[], |(_, cards)| cards);
+        let before: Vec<Entry> = recent.iter().filter(|card| !top.iter().any(|tile| tile.uri == card.uri)).take(most).cloned().collect();
+        shelves.push(Shelf { title: "", cards: top });
+        if faces.is_empty() {
+            shelves.push(Shelf { title: "Recents", cards: before });
+        } else {
+            shelves.push(Shelf { title: "Jump back in", cards: by_turns(faces, &rest, most) });
+            shelves.push(Shelf { title: "Recents", cards: recent.iter().take(most).cloned().collect() });
+        }
     }
-    playlists.truncate(SHELF);
+    playlists.truncate(most);
     // Without a login YouTube Music shows what it shows everybody: nothing of that is the listener's.
     let public = library.tube().is_some_and(|tube| !tube.signed_in());
     let titles = if public { ["Playlists", "Podcasts", "New albums"] } else { ["Your playlists", "Your shows", "Your albums"] };
     shelves.extend([Shelf { title: titles[0], cards: playlists }, Shelf { title: titles[1], cards: first(&Source::Shows) }, Shelf { title: titles[2], cards: first(&Source::Albums) }]);
+    shelves.extend(further.iter().map(|(title, cards)| Shelf { title: known_title(title), cards: cards.clone() }));
     shelves.retain(|shelf| !shelf.cards.is_empty());
-    shelves
+    let mut artists = 0;
+    let mut placed: Vec<(usize, Shelf)> = shelves.into_iter().map(|shelf| (place(shelf.title, &mut artists), shelf)).collect();
+    placed.sort_by_key(|(place, _)| *place);
+    placed.into_iter().map(|(_, shelf)| shelf).collect()
+}
+
+/// Where a row stands on the page: in the order of Spotify's own Home, the rows of single artists between the others.
+fn place(title: &str, artists: &mut usize) -> usize {
+    const ORDER: [&str; 12] = ["", NEXT_EPISODES, "Jump back in", "Recents", "Your playlists", "Albums featuring songs you like", "Your shows", "New releases for you", FAVOURITES, "Your albums", "Popular on Spotify", "Episodes you saved"];
+    if title.starts_with(MORE_FROM) {
+        *artists += 1;
+        // After the shows, the new releases and the favourite artists.
+        return 10 * (5 + *artists).min(8) + 5;
+    }
+    ORDER.iter().position(|known| *known == title).unwrap_or(ORDER.len()) * 10
+}
+
+/// One of each in turn, `most` in all: an artist, then what was played, and so on.
+fn by_turns(faces: &[Entry], others: &[Entry], most: usize) -> Vec<Entry> {
+    let (mut faces, mut others) = (faces.iter().take(most / 2), others.iter());
+    let mut cards = Vec::new();
+    loop {
+        let before = cards.len();
+        cards.extend(faces.next().cloned());
+        cards.extend(others.next().cloned());
+        if cards.len() == before || cards.len() >= most {
+            cards.truncate(most);
+            return cards;
+        }
+    }
+}
+
+/// A row of one artist's releases is titled with this and their name.
+pub const MORE_FROM: &str = "More from ";
+
+/// A row's title for good: there are a few dozen of them at the most, one for each artist it was ever of.
+fn known_title(title: &str) -> &'static str {
+    static KNOWN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut known = KNOWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(title) = known.iter().find(|one| **one == title) {
+        return title;
+    }
+    let title: &'static str = Box::leak(title.to_string().into_boxed_str());
+    known.push(title);
+    title
 }
 
 /// The part of Home the card numbered `at` is in, and which one of that part it is.
@@ -426,6 +522,10 @@ impl Browser {
                     if card.uri == crate::free::ADD {
                         return Asked::Add;
                     }
+                    // An episode on Home is played, not opened.
+                    if card.uri.contains(":episode:") {
+                        return Asked::Play { uri: card.uri.clone(), context: None, title: card.title.clone() };
+                    }
                     let kind = kind_of(&card.uri);
                     let source = if kind == Kind::Show { Source::Episodes(card.uri.clone()) } else { Source::Tracks(card.uri.clone()) };
                     library.get(&source);
@@ -495,10 +595,10 @@ mod tests {
         let library = Library::with(&[(Source::Recent, recent), (Source::Playlists, entries("playlist", 9)), (Source::Shows, entries("show", 2)), (Source::Albums, entries("album", 7)), (Source::Tracks("spotify:album:8".into()), entries("track", 3))]);
         let shelves = home(&library);
         let shape: Vec<(&str, usize)> = shelves.iter().map(|shelf| (shelf.title, shelf.cards.len())).collect();
-        assert_eq!(shape, [("", 8), ("Recently played", 3), ("Your playlists", 6), ("Your shows", 2), ("Your albums", 6)]);
-        assert_eq!((shelf_of(&shelves, 0), shelf_of(&shelves, 7), shelf_of(&shelves, 8), shelf_of(&shelves, 11), shelf_of(&shelves, 99)), ((0, 0), (0, 7), (1, 0), (2, 0), (4, 5)));
+        assert_eq!(shape, [("", 8), ("Recents", 3), ("Your playlists", 9), ("Your shows", 2), ("Your albums", 7)]);
+        assert_eq!((shelf_of(&shelves, 0), shelf_of(&shelves, 7), shelf_of(&shelves, 8), shelf_of(&shelves, 11), shelf_of(&shelves, 99)), ((0, 0), (0, 7), (1, 0), (2, 0), (4, 6)));
         let mut browser = Browser::default();
-        assert_eq!((browser.tab, browser.cards(&library).len()), (HOME, 25));
+        assert_eq!((browser.tab, browser.cards(&library).len()), (HOME, 29));
         for _ in 0..9 {
             browser.press(Key::Next, &library);
         }
@@ -511,12 +611,24 @@ mod tests {
         for _ in 0..40 {
             browser.press(Key::Next, &library);
         }
-        assert_eq!(browser.at(), 24);
+        assert_eq!(browser.at(), 28);
         // With nothing known of what was played, the playlists stand in at the top and are not said twice.
         let library = Library::with(&[(Source::Playlists, entries("playlist", 10)), (Source::Albums, entries("album", 1))]);
         let shape: Vec<(&str, usize)> = home(&library).iter().map(|shelf| (shelf.title, shelf.cards.len())).collect();
         assert_eq!(shape, [("", 8), ("Your playlists", 2), ("Your albums", 1)]);
         assert_eq!((kind_of("spotify:user:ada:collection"), kind_of("demo:show:1"), kind_of("spotify:playlist:1")), (Kind::Liked, Kind::Show, Kind::Playlist));
+    }
+
+    #[test]
+    fn the_rows_of_home_stand_in_the_order_of_spotifys_own() {
+        let mut artists = 0;
+        let titles = ["Your playlists", "More from A", "More from B", NEXT_EPISODES, FAVOURITES, "", "New releases for you", "Your shows", "Something new"];
+        let mut placed = titles.map(|title| (place(title, &mut artists), title));
+        placed.sort_by_key(|(place, _)| *place);
+        assert_eq!(placed.map(|(_, title)| title), ["", NEXT_EPISODES, "Your playlists", "Your shows", "More from A", "New releases for you", "More from B", FAVOURITES, "Something new"]);
+        // An artist, then what was played; where one kind runs out the other goes on.
+        let mixed: Vec<String> = by_turns(&entries("artist", 2), &entries("album", 5), 6).into_iter().map(|card| card.title).collect();
+        assert_eq!(mixed, ["artist 0", "album 0", "artist 1", "album 1", "album 2", "album 3"]);
     }
 
     #[test]

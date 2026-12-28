@@ -50,6 +50,11 @@ pub(crate) static RADIO: Mutex<Option<Radio>> = Mutex::new(None);
 pub(crate) static FIRST: AtomicU32 = AtomicU32::new(0);
 static SPOTIFY: OnceLock<Arc<Sound>> = OnceLock::new();
 static SPOTIFY_HASH: AtomicU32 = AtomicU32::new(0);
+/// The station of the listener's own files: its name on the radio, its tile, and whether their radio is on it.
+static LOCAL_HASH: AtomicU32 = AtomicU32::new(0);
+static LOCAL_LOGO: Mutex<Option<u64>> = Mutex::new(None);
+pub(crate) static LOCAL_TUNED: AtomicBool = AtomicBool::new(false);
+const LOCAL_STATION: &str = "auxvi_my_music";
 /// Decibels on top of the Spotify station, as f32 bits: the listener sets it in the game.
 pub static SPOTIFY_GAIN: AtomicU32 = AtomicU32::new(0);
 static SPOTIFY_LOGO: Mutex<Option<u64>> = Mutex::new(None);
@@ -120,7 +125,7 @@ extern "C" fn run() {
         return;
     }
     vicehook::log(crate::update::MARK);
-    vicehook::log(&format!("pad: a DualShock 4 the runner reads is looked at: {}", crate::sony::install()));
+    vicehook::log(&format!("pad: a PlayStation pad the runner reads is looked at: {}", crate::sony::install()));
     let (config, unknown) = Config::load(&folder::plugin().join(config::FILE));
     let unknown = crate::mem::take(unknown);
     for line in unknown {
@@ -149,8 +154,10 @@ extern "C" fn run() {
         {
             let library = library.clone();
             let picks = library.clone();
+            let more = library.clone();
             work(move || library.run(&SHUTDOWN));
             work(move || picks.run_picks(&SHUTDOWN));
+            work(move || more.run_more(&SHUTDOWN));
         }
         let covers = Arc::new(Covers::new(folder::data().join(SPOTIFY_COVERS)));
         for _ in 0..COVER_FETCHERS {
@@ -165,9 +172,13 @@ extern "C" fn run() {
         // The YouTube Music window's side: nothing of it runs until the listener chooses it (`Car::take_source`).
         let window_note = folder::data().join(ytmusic::NOTE);
         let window = (!config.demo).then(|| Arc::new(Desktop::new(window_note.clone(), config.spotify_volume, vicehook::log)));
+        let local = (config.my_music && !config.demo).then(|| {
+            let music = if config.my_music_folder.as_os_str().is_empty() { std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Music") } else { config.my_music_folder.clone() };
+            Arc::new(crate::local::Local::new(music, &folder::data(), vicehook::log))
+        });
         let sound = SPOTIFY
             .get_or_init(|| {
-                let sound = Sound::new(Arc::new(Soloist::new(settings, vicehook::log)), app);
+                let sound = Sound::new(Arc::new(Soloist::new(settings, vicehook::log)), app).and_local(local);
                 Arc::new(match window {
                     Some(window) => sound.and_window(window, folder::data(), vicehook::log),
                     None => sound,
@@ -183,6 +194,10 @@ extern "C" fn run() {
                     }
                 });
             }
+        }
+        if let Some(local) = sound.local_itself().cloned() {
+            LOCAL_HASH.store(larp::name_hash(LOCAL_STATION), Ordering::SeqCst);
+            work(move || local.run(&SHUTDOWN));
         }
         if !config.demo {
             let (running, capturing) = (sound.own().clone(), sound.own().clone());
@@ -220,11 +235,16 @@ extern "C" fn run() {
                 logo::make_pool(&folder::logos(), key);
             }
             *WINDOW_LOGO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = key;
+            let key = crate::local::tile().and_then(|tile| logo::keep(&tile, &folder::logos()));
+            if let Some(key) = key {
+                logo::make_pool(&folder::logos(), key);
+            }
+            *LOCAL_LOGO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = key;
         });
         let connect = Connect::new(sound.clone(), library.clone(), folder, login_file, config.spotify_device.clone(), config.demo, vicehook::log);
         let prefs_file = folder::data().join(SPOTIFY_SETTINGS);
         let prefs = Prefs::load(&prefs_file, Prefs { source: config.source, updates: config.updates, ..Prefs::first(subtitles, config.spotify_gain) });
-        Car::new(spotify_hash, sound, library, covers, larp::subtitle::available(), config.demo, connect, prefs, prefs_file)
+        Car::new([spotify_hash, LOCAL_HASH.load(Ordering::SeqCst)], sound, library, covers, larp::subtitle::available(), config.demo, connect, prefs, prefs_file)
     });
     // What the plugin holds as it starts: the lists and the player are still coming.
     crate::mem::started();
@@ -232,10 +252,16 @@ extern "C" fn run() {
     keys::STICK_KEYS.store(config.debug, Ordering::Relaxed);
     let mut menu = Menu::default();
     let mut kept = Kept::default();
+    #[cfg(feature = "robot")]
+    crate::perf::start();
+    #[cfg(feature = "robot")]
+    let mut frames = crate::perf::Frames::default();
     while !SHUTDOWN.load(Ordering::SeqCst) {
         vicehook::wait(0);
         FRAME_AT.store(since_start(), Ordering::Relaxed);
         TURN_AT.store(micros(), Ordering::Relaxed);
+        #[cfg(feature = "robot")]
+        let turn = Instant::now();
         keyboard.update();
         // While the panel stays open by itself, or the app on the phone is open, the d-pad's Left is theirs:
         // no hold of the radio menu's button.
@@ -251,14 +277,20 @@ extern "C" fn run() {
             let mut listings = Vec::new();
             if config.spotify {
                 // The same station under the name and the tile of where its music comes from.
-                let (name, tile) = if SPOTIFY.get().is_some_and(|sound| sound.is_window()) { (ytmusic::STATION.to_string(), &WINDOW_LOGO) } else { (config.spotify_name.clone(), &SPOTIFY_LOGO) };
+                let (name, tile) = if SPOTIFY.get().is_some_and(|sound| sound.window_chosen()) { (ytmusic::STATION.to_string(), &WINDOW_LOGO) } else { (config.spotify_name.clone(), &SPOTIFY_LOGO) };
                 listings.push(Listing { hash: spotify_hash, name, logo: *tile.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), gain: f32::from_bits(SPOTIFY_GAIN.load(Ordering::SeqCst)) });
+                let hash = LOCAL_HASH.load(Ordering::SeqCst);
+                if hash != 0 {
+                    listings.push(Listing { hash, name: crate::local::STATION.to_string(), logo: *LOCAL_LOGO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), gain: f32::from_bits(SPOTIFY_GAIN.load(Ordering::SeqCst)) });
+                }
             }
             kept.update(listings, &config);
         }
         if let Some(car) = &mut car {
             car.frame(&keyboard, &config);
         }
+        #[cfg(feature = "robot")]
+        frames.turn(turn_began(), turn.elapsed().as_nanos() as u64, car.as_ref().map_or("none", Car::on_screen));
     }
     // The plugin is going while the game runs on: an app open on the phone gives the home screen back.
     if let Some(car) = &mut car {
@@ -332,7 +364,15 @@ impl Kept {
 /// Called by the game for audio of a station, which it does while a radio that is heard is on it: the
 /// player's own, or another one near them (their car when they stepped out, a car going by). All of them
 /// are given the station, as with the game's own; with `other_radios = no` only the player's own is.
-fn fill(station: u32, _stream: u32, samples: &mut [i16]) {
+fn fill(station: u32, stream: u32, samples: &mut [i16]) {
+    #[cfg(feature = "robot")]
+    let began = Instant::now();
+    fill_in(station, stream, samples);
+    #[cfg(feature = "robot")]
+    crate::perf::filled(began.elapsed().as_nanos() as u64);
+}
+
+fn fill_in(station: u32, _stream: u32, samples: &mut [i16]) {
     // In the game's pause menu the radio is asked for audio but not heard: nothing is played into it.
     if since_start().saturating_sub(FRAME_AT.load(Ordering::Relaxed)) > GAME_STOPPED_AFTER {
         return samples.fill(0);
@@ -342,6 +382,12 @@ fn fill(station: u32, _stream: u32, samples: &mut [i16]) {
         return match SPOTIFY.get() {
             Some(sound) if own || OTHER_RADIOS.load(Ordering::Relaxed) => sound.fill(samples, own),
             _ => samples.fill(0),
+        };
+    }
+    if station == LOCAL_HASH.load(Ordering::Relaxed) && station != 0 {
+        return match SPOTIFY.get().and_then(|sound| sound.local_itself()) {
+            Some(local) => local.fill(samples, LOCAL_TUNED.load(Ordering::Relaxed)),
+            None => samples.fill(0),
         };
     }
     samples.fill(0);

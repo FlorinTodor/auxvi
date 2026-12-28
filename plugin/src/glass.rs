@@ -1189,7 +1189,7 @@ mod tests {
     fn a_list_is_walked_past_its_titles_and_kept_in_view() {
         let library = Library::with(&[(Source::Recent, entries("album", 10)), (Source::Playlists, entries("playlist", 20)), (Source::Shows, entries("show", 2)), (Source::Albums, entries("album", 3))]);
         let home = rows(1, &library);
-        assert_eq!((home.len(), &home[0], &home[9]), (26, &Row::Head("Jump back in"), &Row::Head("Recently played")));
+        assert_eq!((home.len(), &home[0], &home[9]), (30, &Row::Head("Jump back in"), &Row::Head("Recents")));
         let mut nav = Nav { on_tabs: true, ..Nav::default() };
         nav.press(Press::Right, &library);
         nav.press(Press::Down, &library);
@@ -1202,7 +1202,7 @@ mod tests {
         for _ in 0..40 {
             nav.press(Press::Down, &library);
         }
-        assert_eq!((nav.at(), nav.first()), (25, 17));
+        assert_eq!((nav.at(), nav.first()), (29, 21));
         for _ in 0..40 {
             nav.press(Press::Up, &library);
         }

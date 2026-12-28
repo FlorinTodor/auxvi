@@ -35,7 +35,7 @@ pub(super) fn found_rect(column: usize, row: usize) -> [f32; 4] {
 /// What the page is painted for: it is painted anew when this changes. Walking the strip or what was found
 /// changes nothing of it.
 pub(super) fn painted_for(browser: &Browser, found: &Found, state: &State) -> String {
-    format!("search {:?} {} {} {} {state:?} {}", browser.search.text, browser.search.in_results, browser.search.version(), found.len(), crate::grid::back_word(browser))
+    format!("search {:?} {} {} {} {state:?} {}", browser.search.text, browser.search.in_results, browser.search.version(), found.len(), crate::grid::back_word(browser, false))
 }
 
 pub(super) fn paint(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, browser: &Browser, found: &Found, state: &State, accent: Color) {
@@ -135,7 +135,7 @@ mod tests {
         assert!(foot[1] + foot[3] <= HINTS_TOP as f32 - 8.0);
         // The kinds along the top leave room at their right for what a grid says there.
         let fonts = Fonts::load().expect("a font");
-        let tabs = tab_rect(&fonts, &crate::browse::ORDER, SETTINGS);
+        let tabs = tab_rect(&fonts, &crate::browse::ORDER, SETTINGS, false);
         assert!(tabs[0] + tabs[2] <= (RIGHT - 240) as f32, "{tabs:?}");
     }
 }
