@@ -1,4 +1,5 @@
-//! The foot of the panel: with the menu held open, how to go in; inside, what the buttons do. A part of
+//! The foot of the panel: with the menu held open, how to go in; inside, what the buttons do on the page (those of
+//! what plays stand beside their controls: `controls_view`). A part of
 //! `screen`, kept in a file of its own.
 
 use super::*;
@@ -24,9 +25,9 @@ pub(super) fn paint(canvas: &mut Canvas, fonts: &Fonts, foot: &Foot, hints: &Hin
 
 fn note(foot: &Foot) -> String {
     match foot {
-        Foot::Peek { pad: true } => "Keep Left held and push the right stick down to go in. Let go of Left and this goes away.".into(),
+        Foot::Peek { pad: true } => "Keep Left held and press the right stick to go in. Let go of Left and this goes away.".into(),
         Foot::Peek { pad: false } => "Press the Down arrow to go in. Let go of the Left arrow and this goes away.".into(),
-        Foot::Inside { pad: true, .. } => "Keep Left held while you browse. Let go of it and this goes away.".into(),
+        Foot::Inside { pad: true, .. } => "Let go of D-pad Left to close.".into(),
         Foot::Inside { pad: false, lasts } => {
             let by_itself = lasts.map(|seconds| format!(" It closes by itself after {seconds} s without a press.")).unwrap_or_default();
             format!("Hold Backspace to close from anywhere.{by_itself}")
@@ -38,29 +39,20 @@ fn note(foot: &Foot) -> String {
 type Entry3 = (String, Vec<String>, String);
 
 fn entries(foot: &Foot, hints: &Hints, take: &str, back: &str, episode: bool, on_song: bool) -> Vec<Entry3> {
-    let track = if episode { "Episode" } else { "Track" };
+    let track = if episode { "episode" } else { "track" };
     let one = |name: &str| vec![name.to_string()];
     let alone = |names: Vec<String>, does: &str| (String::new(), names, does.to_string());
     let pad = match foot {
         Foot::Peek { pad } => {
             let next = if *pad { "Y" } else { &hints.track[1] };
-            return vec![alone(one(if *pad { "R-stick \u{2193}" } else { "\u{2193}" }), "Browse"), alone(one(&hints.pause), "Pause / play"), alone(one(next), &format!("Next {}", track.to_lowercase()))];
+            return vec![alone(one(if *pad { "RS" } else { "\u{2193}" }), "Browse"), alone(one(&hints.pause), "Pause / play"), alone(one(next), &format!("Next {track}"))];
         }
         Foot::Inside { pad, .. } => *pad,
     };
     let (a, b) = if pad { ("A", "B") } else { ("Enter", "Backspace") };
     let mut entries = vec![alone(one(if pad { "R-stick" } else { "Arrows" }), "Move"), alone(one(a), take), alone(one(b), back)];
-    if pad {
-        entries.push(alone(one("X"), "Pause"));
-        entries.push(alone(one("Y"), "Next"));
-        entries.push((b.to_string(), vec!["LT".to_string(), "RT".to_string()], "Volume".to_string()));
-    } else {
-        // A keyboard has keys of its own for these, whatever is open.
-        entries.push(alone(hints.track.to_vec(), track));
-        entries.push(alone(hints.volume.to_vec(), "Volume"));
-    }
     if on_song {
-        entries.push((a.to_string(), Vec::new(), "Queue".to_string()));
+        entries.push((a.to_string(), Vec::new(), "Add to queue".to_string()));
     }
     entries
 }

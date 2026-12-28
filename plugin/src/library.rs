@@ -13,6 +13,7 @@ use crate::webapi::{Api, Entry};
 /// A list older than this is fetched again when it is asked for (what was there shows meanwhile).
 const FRESH_FOR: Duration = Duration::from_secs(600);
 /// What was played lately changes with every song.
+const MORE_FRESH_FOR: Duration = Duration::from_secs(1800);
 const RECENT_FRESH_FOR: Duration = Duration::from_secs(60);
 const IDLE: Duration = Duration::from_millis(50);
 
@@ -54,6 +55,11 @@ pub struct Library {
     /// The login. None until there is one: it can be made while the game runs.
     api: Mutex<Option<Arc<Api>>>,
     lists: Mutex<HashMap<Source, Arc<Listing>>>,
+    /// The further rows of Home, each with its title.
+    more: Mutex<Arc<Vec<(String, Vec<Entry>)>>>,
+    /// When they were last asked for, and whether they are to be fetched now.
+    more_at: Mutex<Option<Instant>>,
+    more_wanted: AtomicBool,
     jobs: Mutex<VecDeque<Job>>,
     /// The last pick not started yet. It does not stand in line behind the lists.
     pick: Mutex<Option<Pick>>,
@@ -67,6 +73,8 @@ pub struct Library {
     tube: Option<Arc<Tube>>,
     /// Spotify without Premium, when this is its library.
     free: Option<Arc<crate::free::Free>>,
+    /// The listener's own files, when this is their library.
+    local: Option<Arc<crate::local::Local>>,
     log: fn(&str),
 }
 
@@ -78,7 +86,7 @@ impl Library {
             Some(api) => format!("Spotify: the library of {} can be read{}", api.user(), if api.may_play() { "" } else { "; a song picked from a playlist plays alone until spauth login is run again" }),
             None => format!("Spotify: no library login in {} (spauth login makes it): nothing to choose from", file.display()),
         });
-        Library { api: Mutex::new(api.map(Arc::new)), lists: Mutex::default(), jobs: Mutex::default(), pick: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), none: false, tube: None, free: None, log }
+        Library { api: Mutex::new(api.map(Arc::new)), lists: Mutex::default(), more: Mutex::default(), more_at: Mutex::default(), more_wanted: AtomicBool::new(false), jobs: Mutex::default(), pick: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), none: false, tube: None, free: None, local: None, log }
     }
 
     /// The login, for those who ask Spotify other things than lists.
@@ -127,6 +135,47 @@ impl Library {
             return self.get(&Source::Recent);
         }
         if self.api().is_some_and(|api| api.may_recent()) { self.get(&Source::Recent) } else { self.lists().get(&Source::Recent).cloned().unwrap_or_default() }
+    }
+
+    /// The further rows of Home, as far as they are there: Spotify's with a login.
+    pub fn more(&self) -> Arc<Vec<(String, Vec<Entry>)>> {
+        // They are put together from the shows: those first.
+        if self.api().is_some() && self.lists().get(&Source::Shows).is_some_and(|shows| shows.done) {
+            let mut at = self.more_at.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if at.is_none_or(|at| at.elapsed() >= MORE_FRESH_FOR) {
+                *at = Some(Instant::now());
+                self.more_wanted.store(true, Ordering::Relaxed);
+            }
+        }
+        self.more.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    /// Fetches the further rows of Home, until `stop`. On a thread of its own: it is some thirty questions, and no
+    /// list the listener opens meanwhile is to wait for them.
+    pub fn run_more(&self, stop: &AtomicBool) {
+        while !stop.load(Ordering::SeqCst) {
+            match self.api().filter(|_| self.more_wanted.swap(false, Ordering::Relaxed)) {
+                Some(api) => self.fetch_home(&api),
+                None => std::thread::sleep(IDLE * 4),
+            }
+        }
+    }
+
+    fn fetch_home(&self, api: &Api) {
+        let began = Instant::now();
+        let shows = self.lists().get(&Source::Shows).map(|listing| listing.rows.clone()).unwrap_or_default();
+        let mut rows: Vec<(String, Vec<Entry>)> = Vec::new();
+        api.home(&shows, |title, cards| {
+            if !cards.is_empty() {
+                rows.push((title, cards));
+            }
+        });
+        // All at once: a row that came between would move the listener's page under them.
+        (self.log)(&format!("Spotify: Home has {} more rows, after {:.1} s: {}", rows.len(), began.elapsed().as_secs_f64(), rows.iter().map(|(title, cards)| format!("{title} ({})", cards.len())).collect::<Vec<_>>().join(", ")));
+        if !rows.is_empty() {
+            *self.more.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(rows);
+            self.version.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// There is a login, and the listener did not agree in it to our seeing what they played lately.
@@ -221,7 +270,26 @@ impl Library {
 
     /// Does what was asked, until `stop`. On a thread of its own.
     pub fn run(&self, stop: &AtomicBool) {
+        let mut read = 0;
         while !stop.load(Ordering::SeqCst) {
+            if let Some(local) = &self.local {
+                if std::mem::replace(&mut read, local.version()) != local.version() {
+                    self.forget();
+                }
+                let next = self.jobs().pop_front();
+                let Some(Job::Fetch(source)) = next else {
+                    std::thread::sleep(IDLE);
+                    continue;
+                };
+                let rows = match &source {
+                    Source::Playlists => local.playlists(),
+                    Source::Albums => local.albums(),
+                    Source::Tracks(of) => local.tracks(of),
+                    _ => Vec::new(),
+                };
+                self.set(&source, Listing { rows, done: local.count().is_some(), failed: None, fetched_at: Some(Instant::now()) });
+                continue;
+            }
             if let Some(free) = &self.free {
                 if free.take_changed() {
                     self.show_added(free);
@@ -327,6 +395,15 @@ impl Library {
         Library { free: Some(free), log, ..Library::with(&[]) }
     }
 
+    /// The listener's own files, when this is their library.
+    pub fn local(&self) -> Option<&Arc<crate::local::Local>> {
+        self.local.as_ref()
+    }
+
+    pub fn of_local(local: Arc<crate::local::Local>, log: fn(&str)) -> Library {
+        Library { local: Some(local), log, ..Library::with(&[]) }
+    }
+
     /// YouTube Music, when this is its library.
     pub fn tube(&self) -> Option<&Arc<Tube>> {
         self.tube.as_ref()
@@ -363,6 +440,11 @@ impl Library {
                 fresh.rows.append(&mut page);
                 self.set(source, fresh.clone());
             }),
+        };
+        // Spotify's own playlists it keeps from apps: what is in one is on its public page.
+        let fetched = match (fetched, source) {
+            (Err(_), Source::Tracks(of)) if of.contains(":playlist:") && fresh.rows.is_empty() => crate::free::on_its_page(of).map(|rows| fresh.rows = rows),
+            (fetched, _) => fetched,
         };
         match fetched {
             Ok(()) => fresh.done = true,
@@ -410,7 +492,7 @@ impl Library {
 
     /// A library with these lists and no Spotify behind it, for tests and previews.
     pub fn with(lists: &[(Source, Vec<Entry>)]) -> Library {
-        let library = Library { api: Mutex::new(None), lists: Mutex::default(), jobs: Mutex::default(), pick: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), none: false, tube: None, free: None, log: |_| {} };
+        let library = Library { api: Mutex::new(None), lists: Mutex::default(), more: Mutex::default(), more_at: Mutex::default(), more_wanted: AtomicBool::new(false), jobs: Mutex::default(), pick: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), none: false, tube: None, free: None, local: None, log: |_| {} };
         for (source, rows) in lists {
             library.set(source, Listing { rows: rows.clone(), done: true, failed: None, fetched_at: Some(Instant::now()) });
         }

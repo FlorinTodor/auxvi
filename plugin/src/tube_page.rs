@@ -36,7 +36,9 @@ async function talk() {
 /// The same with Spotify's own player for others' pages (its iFrame API). It plays whole songs once the listener
 /// signed in to Spotify in this browser, and thirty seconds of each before. A start is asked for until it is one.
 const SPOTIFY: &str = r#"<!doctype html><meta charset="utf-8"><title>AuxVI</title><body style="margin:0;background:#000"><div id="p"></div><script>
-let A = null, C = null, ready = false, want = null, last = null, from = 0, plays = false, tries = 0, asked = 0, at = 0, long = 0, still = true, over = false, ad = false;
+let A = null, C = null, ready = false, want = null, last = null, from = 0, plays = false, tries = 0, asked = 0, at = 0, long = 0, still = true, over = false, ad = false, adAt = 0, adStill = false, told = [], stood = '';
+// What Spotify's player says, only when it changes: for the log.
+const tell = d => { const now = (d.playingURI || '-') + (d.isPaused ? ' stands' : ' plays') + (d.isBuffering ? ' (loading)' : ''); if (now !== stood) { stood = now; if (told.length < 40) told.push(now + ' at ' + (d.position / 1000).toFixed(1) + ' of ' + (d.duration / 1000).toFixed(0)); } };
 window.onSpotifyIframeApiReady = api => { A = api; talk(); };
 // Made with its first song: one made with none does not begin.
 const make = () => A.createController(document.getElementById('p'), { uri: want, width: 300, height: 152 }, c => {
@@ -44,27 +46,38 @@ const make = () => A.createController(document.getElementById('p'), { uri: want,
   c.addListener('ready', () => { if (!ready && plays) { asked = Date.now(); C.play(); } ready = true; });
   c.addListener('playback_update', e => {
     const d = e.data || {}, uri = d.playingURI || '';
-    if (!want || (uri && uri !== want && uri === last)) return;
-    ad = uri.startsWith('spotify:ad');
-    if (ad) return;
+    tell(d);
+    if (!want) return;
+    // An advert: whatever plays that is neither a song nor an episode.
+    if (uri ? !/^spotify:(track|episode):/.test(uri) : d.duration > 0) { ad = true; adAt = Date.now(); adStill = !!d.isPaused; return; }
+    if (ad) advertOver();
+    if (uri && uri !== want && uri === last) return;
     if (at > 1 && d.isPaused && d.position === 0 && plays) over = true;
     if (d.position > 0) { at = d.position / 1000; long = d.duration / 1000; }
     still = !!d.isPaused;
     if (from > 1 && at > 0) { const to = from; from = 0; C.seek(to); }
   });
 });
+// The song it stood before does not always begin by itself: it is started in a moment.
+const advertOver = () => { ad = false; tries = 0; asked = Date.now() - 4500; };
 // A start that was not one is not mended by asking again alone: the song is given anew first.
 const again = () => { const song = want; if (tries > 1) C.loadUri(want); setTimeout(() => { if (want === song && plays && at <= 0) C.play(); }, tries > 1 ? 1500 : 0); };
 const does = {
-  load: d => { last = want; want = 'spotify:track:' + d.id; from = d.from; plays = true; over = false; tries = 0; at = long = 0; still = true; asked = Date.now() - 4500; C ? C.loadUri(want) : make(); },
+  load: d => {
+    // Back to its start: the same song given anew stays silent for a long while.
+    if (C && want === 'spotify:track:' + d.id && d.from < 1 && at > 0 && !still && !over && !ad) { plays = true; tries = 0; at = 0; asked = Date.now(); C.seek(0); return; }
+    last = want; want = 'spotify:track:' + d.id; from = d.from; plays = true; over = false; tries = 0; at = long = 0; still = true; asked = Date.now() - 4500; ad = false; C ? C.loadUri(want) : make(); },
   play: () => { plays = true; tries = 0; C && C.resume(); asked = Date.now(); }, pause: () => { plays = false; C && C.pause(); }, seek: d => C && C.seek(d.to), volume: () => {},
 };
 async function talk() {
   for (;;) {
     try {
-      if (C && want && plays && !over && !ad && (at <= 0 || still) && Date.now() - asked > 6000 && tries < 9) { tries++; asked = Date.now(); at > 0 ? C.resume() : again(); }
+      // Nothing more is said of an advert: it is over.
+      if (ad && !adStill && Date.now() - adAt > 15000) advertOver();
+      if (C && want && plays && !over && (ad ? adStill : at <= 0 || still) && Date.now() - asked > 6000 && tries < 9) { tries++; asked = Date.now(); ad || at > 0 ? C.resume() : again(); }
       if (long > 1 && at >= long - 0.4) over = true;
-      const how = { id: want ? want.slice(14) : '', state: over ? 0 : at > 0 && !still ? 1 : 2, at, long, no: tries >= 9 && at <= 0 };
+      const how = { id: want ? want.slice(14) : '', state: over ? 0 : at > 0 && !still ? 1 : 2, at, long, no: tries >= 9 && at <= 0 && !ad, ad, told };
+      told = [];
       const answer = await fetch(location.pathname + '/next', { method: 'POST', body: JSON.stringify(how) });
       for (const d of await answer.json()) does[d.do](d);
     } catch (e) { await new Promise(r => setTimeout(r, 500)); }
@@ -87,6 +100,8 @@ struct Talk {
     due: Vec<Value>,
     /// How it stood, and when it said so.
     how: Option<(Value, Instant)>,
+    /// What the service's player said since it was last asked for: for the log.
+    told: Vec<String>,
 }
 
 struct Shared {
@@ -131,6 +146,10 @@ impl Shared {
         } else if line.starts_with(&format!("POST {path}/next ")) {
             let mut talk = self.talk();
             talk.how = serde_json::from_str(&body).ok().map(|how| (how, Instant::now()));
+            let told: Vec<String> = talk.how.as_ref().and_then(|(how, _)| how["told"].as_array()).into_iter().flatten().filter_map(|word| word.as_str()).map(|word| word.chars().filter(|letter| !letter.is_control()).take(120).collect()).collect();
+            if talk.told.len() < 100 {
+                talk.told.extend(told);
+            }
             let held = hold(talk.how.as_ref().map(|(how, _)| how));
             if talk.due.is_empty() {
                 talk = self.bell.wait_timeout(talk, held).unwrap_or_else(|poisoned| poisoned.into_inner()).0;
@@ -176,6 +195,11 @@ impl Given {
 
     pub fn load(&self, id: &str, from: f64, volume: u32) {
         self.tell(json!({ "do": "load", "id": id, "from": from, "volume": volume }));
+    }
+
+    /// What the service's player said since the last time this was asked.
+    pub fn told(&self) -> Vec<String> {
+        std::mem::take(&mut self.shared.talk().told)
     }
 
     /// How the page last said it stands; None before its first word, an error when it fell silent.

@@ -25,6 +25,7 @@ pub mod library;
 pub mod lyrics;
 pub mod menu;
 pub mod paint;
+pub mod brush;
 pub mod prefs;
 pub mod screen;
 pub mod search;
@@ -37,6 +38,9 @@ pub mod webapi;
 pub mod ytmusic;
 pub mod tube;
 pub mod free;
+// The listener's own music files, a station of their own.
+mod decoder;
+pub mod local;
 // What the panel shows of the player itself: shuffle and repeat, the queue, the devices.
 pub mod devices;
 pub mod modes;
@@ -65,6 +69,8 @@ pub mod hold;
 pub mod limit;
 #[cfg(feature = "robot")]
 mod robot;
+#[cfg(feature = "robot")]
+mod perf;
 pub mod kept;
 mod keys;
 #[allow(dead_code)]

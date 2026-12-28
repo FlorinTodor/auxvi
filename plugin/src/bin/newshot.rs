@@ -41,7 +41,7 @@ fn settle(library: &Library, covers: &Covers, mut paint: impl FnMut() -> Vec<Spr
     }
 }
 
-fn save(out: &Path, name: &str, under: &Canvas, layers: &[Layer; 2], sprites: &[Sprite]) {
+fn save(out: &Path, name: &str, under: &Canvas, layers: &[Layer], sprites: &[Sprite]) {
     let frame = preview(under, layers, sprites);
     image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels).expect("a frame").save(out.join(format!("{name}.png"))).expect("saving");
     println!("{name}");

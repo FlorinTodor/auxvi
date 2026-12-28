@@ -55,6 +55,11 @@ const START_WAIT: Duration = Duration::from_secs(20);
 /// A song that plays by its clock, and of which nothing was heard for this long, is started again where it is.
 const MUTE_AFTER: Duration = Duration::from_secs(6);
 /// And not again before this: some songs do hold their breath.
+/// Nothing at all is heard for this long, whatever the page says (an advert that does not end, a player that stands
+/// still): the browser is started anew. The second time in a row the next song is taken.
+const LOST_AFTER: Duration = Duration::from_secs(40);
+/// A player that stands although it was not told to is started again this often.
+const NUDGE_EVERY: Duration = Duration::from_secs(5);
 const MUTE_AGAIN: Duration = Duration::from_secs(30);
 /// So long after a song began what the page no longer needs is let go of.
 const SLIM_AFTER: Duration = Duration::from_secs(8);
@@ -389,11 +394,13 @@ impl Tube {
 
     pub fn skip(&self, forward: bool) {
         // Back within a song that has played for a while is to its start, as in any player.
-        if !forward && self.now().seconds > 4.0 {
-            let mut inner = self.inner();
+        let mut inner = self.inner();
+        // While a song is only starting, the page still says where the one before it stood: that is no word of this one.
+        if !forward && !inner.waiting && inner.place() > 4.0 {
             let same = inner.playing.clone();
             return self.begin(&mut inner, same);
         }
+        drop(inner);
         self.step(forward, false);
     }
 
@@ -648,6 +655,7 @@ impl Tube {
         let mut plays = true;
         let mut left_at: Option<Instant> = None;
         let (mut mute_since, mut mended_at): (Option<Instant>, Option<Instant>) = (None, None);
+        let (mut lost_since, mut lost, mut nudged_at): (Option<Instant>, u32, Option<Instant>) = (None, 0, None);
         let (mut meter, mut metered_at) = (crate::limit::Meter::default(), Instant::now());
         while !stop.load(Ordering::SeqCst) {
             std::thread::sleep(if self.side.calm() { CALM_TICK } else { TICK });
@@ -772,7 +780,21 @@ impl Tube {
                 looked_at = Instant::now();
                 let stands = self.page().as_mut().map(Page::stands);
                 match stands {
-                    Some(Ok(stands)) => self.follow(&stands, song.as_ref()),
+                    Some(Ok(stands)) => {
+                        let told = self.page().as_ref().and_then(|page| page.given.as_ref()).map(given::Given::told).unwrap_or_default();
+                        for word in told {
+                            (self.log)(&format!("Spotify's player: {word}"));
+                        }
+                        self.follow(&stands, song.as_ref());
+                        // YouTube's player stops by itself now and then ("Are you still there?"): on it goes.
+                        if !spotify && plays && stands.state == 2 && !stands.advert && !self.inner().paused && nudged_at.is_none_or(|at| at.elapsed() >= NUDGE_EVERY) {
+                            nudged_at = Some(Instant::now());
+                            (self.log)("YouTube Music: its player stood still by itself: told to go on");
+                            if let Some(page) = self.page().as_mut() {
+                                page.play(true);
+                            }
+                        }
+                    }
                     Some(Err(error)) => {
                         (self.log)(&format!("YouTube Music: its player went: {error}"));
                         self.close();
@@ -783,6 +805,25 @@ impl Tube {
             }
             // It plays, somebody listens, and nothing but silence comes: the page's player hangs.
             let (asks, sounds) = self.side.hearing();
+            if sounds {
+                lost = 0;
+            }
+            lost_since = if asks && !sounds && plays && song.is_some() && !self.inner().paused { lost_since.or_else(|| Some(Instant::now())) } else { None };
+            if lost_since.is_some_and(|since| since.elapsed() >= LOST_AFTER) {
+                lost_since = None;
+                let pid = self.page().as_ref().map_or(0, |page| page.pid);
+                let (silent, told) = self.side.told_sound(pid);
+                if silent {
+                    lost += 1;
+                    (self.log)(&format!("YouTube Music: nothing was heard for {} s (advert: {}, starting: {}): its player is started anew: {told}", LOST_AFTER.as_secs(), self.inner().advert, self.inner().waiting));
+                    if lost > 1 {
+                        lost = 0;
+                        self.step(true, false);
+                    }
+                    self.close();
+                    continue;
+                }
+            }
             let mute = asks && !sounds && plays && {
                 let inner = self.inner();
                 inner.moving.is_some() && inner.load.is_none() && !inner.waiting && !inner.advert && !inner.paused && inner.place() > 3.0 && inner.length - inner.place() > 12.0
@@ -1136,7 +1177,7 @@ impl Page {
                     ytmusic::hide(self.pid);
                     self.shown = false;
                 }
-                how["ad"] = json!(how["at"].as_f64().unwrap_or(0.0) <= 0.0 && how["state"] != 0 && how["no"] != true && self.began.elapsed() > ADVERT_AFTER);
+                how["ad"] = json!(how["ad"] == true || how["at"].as_f64().unwrap_or(0.0) <= 0.0 && how["state"] != 0 && how["no"] != true && self.began.elapsed() > ADVERT_AFTER);
                 how
             }
             None => serde_json::from_str(self.run(STANDS)?.as_str().unwrap_or("{}")).map_err(|error| error.to_string())?,
@@ -1373,6 +1414,20 @@ mod tests {
         assert_eq!(playing(&tube), "Song 0");
         tube.step(true, false);
         assert_eq!(playing(&tube), "Song 1");
+    }
+
+    #[test]
+    fn back_is_to_the_songs_start_and_back_again_at_once_is_the_song_before() {
+        let tube = tube();
+        tube.take_list(0, (0..9).map(song).collect(), 5, true);
+        tube.inner().waiting = false;
+        tube.inner().seconds = 30.0;
+        tube.skip(false);
+        assert_eq!((playing(&tube).as_str(), tube.inner().load), ("Song 5", Some(0.0)));
+        // The page has not begun it anew yet and says the old place.
+        tube.inner().seconds = 30.0;
+        tube.skip(false);
+        assert_eq!(playing(&tube), "Song 4");
     }
 
     #[test]

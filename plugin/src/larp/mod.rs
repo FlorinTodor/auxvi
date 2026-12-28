@@ -2,6 +2,7 @@ pub mod action;
 pub mod phone;
 mod block;
 pub mod ears;
+pub mod hud;
 mod hash;
 mod info;
 mod memory;
@@ -57,6 +58,7 @@ pub fn install(base: u64, source: Source) -> bool {
 }
 
 pub fn uninstall() {
+    hud::give_back();
     vise::clear_texts();
     for _ in 0..100 {
         if INFLIGHT.load(Ordering::SeqCst) == 0 {
@@ -75,6 +77,7 @@ fn called_by_game<R>(run: impl FnOnce() -> R) -> R {
 }
 
 pub use hash::name_hash;
+pub use tune::hud_may_show;
 pub use radio::{Heard, Listing, Radio, describe, is_ours, on_headphones, on_the_air};
 pub use ride::{Ride, ride, told as ride_told};
 pub use song::{OnAir, on_air};

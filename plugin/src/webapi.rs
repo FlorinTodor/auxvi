@@ -23,6 +23,18 @@ pub const SCOPES: &str = "playlist-read-private playlist-read-collaborative user
 const MAY_SAVE: &str = "user-library-modify";
 const MAY_PLAY: &str = "user-modify-playback-state";
 const MAY_RECENT: &str = "user-read-recently-played";
+/// How many of the liked songs, the last first, Home is put together from; and how many cards stand in a row of it.
+const LIKES: usize = 100;
+/// Letters kept of what an episode is about.
+const ABOUT: usize = 180;
+const ROW: usize = crate::browse::HOME_MOST;
+/// The artists Home shows albums of, and those whose new releases it looks for.
+const MORE_FROM: usize = 3;
+const NEW_FROM: usize = 8;
+/// A release is new for this many days.
+const NEW_FOR: u64 = 300;
+/// Spotify's own playlists that everybody can play.
+const POPULAR: [&str; 6] = ["37i9dQZF1DXcBWIGoYBM5M", "37i9dQZF1DX0XUsuxWHRQd", "37i9dQZF1DWWMOmoXKqHTD", "37i9dQZF1DX4UtSsGT1Sbe", "37i9dQZF1DWXRqgorJj26U", "37i9dQZF1DX10zKzsJ2jva"];
 /// The public page of anything on Spotify says its name and picture here, without a login.
 const EMBED: &str = "https://open.spotify.com/oembed";
 /// What was played lately is shown as this many albums and playlists at most.
@@ -49,6 +61,8 @@ pub struct Entry {
     pub count: u64,
     /// How much of an episode was heard, 0 to 1.
     pub heard: f64,
+    /// What an episode is about, its beginning.
+    pub about: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -70,6 +84,8 @@ pub struct Api {
     agent: ureq::Agent,
     /// The car's name and its id with Spotify, as last found.
     device: Mutex<Option<(String, String)>>,
+    /// The artist whose songs were last listed, and those: Spotify starts no song inside an artist, only a row of songs.
+    songs_of: Mutex<(String, Vec<String>)>,
 }
 
 impl Api {
@@ -78,7 +94,7 @@ impl Api {
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
         let text = |name: &str| saved[name].as_str().unwrap_or_default().to_string();
         let login = Login { client_id: text("client_id"), scope: text("scope"), refresh_token: text("refresh_token"), access_token: text("access_token"), expires_at: saved["expires_at"].as_u64().unwrap_or(0), user: text("user"), user_id: text("user_id") };
-        (!login.client_id.is_empty() && !login.refresh_token.is_empty()).then(|| Api { file: file.to_path_buf(), login: Mutex::new(login), agent: agent(), device: Mutex::default() })
+        (!login.client_id.is_empty() && !login.refresh_token.is_empty()).then(|| Api { file: file.to_path_buf(), login: Mutex::new(login), agent: agent(), device: Mutex::default(), songs_of: Mutex::default() })
     }
 
     pub fn user(&self) -> String {
@@ -145,6 +161,55 @@ impl Api {
         Ok(entries)
     }
 
+    /// The rows of Home beside the lists of the library, as near to Spotify's own Home as apps are let: `more` is given
+    /// each as it is there. What does not come is left out. (Spotify's mixes and radios it keeps from apps.)
+    pub fn home(&self, shows: &[Entry], mut more: impl FnMut(String, Vec<Entry>)) {
+        // The newest episode of each show that was not heard to its end.
+        let next: Vec<Entry> = shows.iter().take(ROW).filter_map(|show| {
+            let id = show.uri.rsplit(':').next()?;
+            let got = self.get(&format!("/shows/{id}/episodes?limit=10")).ok()?;
+            let first = got["items"].as_array()?.iter().filter_map(episode).find(|one| one.heard < 1.0)?;
+            Some(Entry { by: show.title.clone(), ..first })
+        }).collect();
+        more(crate::browse::NEXT_EPISODES.into(), next);
+        let mut likes: Vec<Value> = Vec::new();
+        for page in 0..LIKES / PAGE {
+            match self.get(&format!("/me/tracks?limit={PAGE}&offset={}", page * PAGE)) {
+                Ok(got) => likes.extend(got["items"].as_array().cloned().unwrap_or_default().into_iter().map(|item| item["track"].clone())),
+                Err(_) => break,
+            }
+        }
+        let (albums, artists) = from_likes(&likes);
+        more("Albums featuring songs you like".into(), albums.into_iter().take(ROW).collect());
+        let faces: Vec<Entry> = artists.iter().take(ROW).filter_map(|(id, _)| {
+            let got = self.get(&format!("/artists/{id}")).ok()?;
+            entry(&got, &Value::String("Artist".into()))
+        }).collect();
+        more(crate::browse::FAVOURITES.into(), faces);
+        let mut new: Vec<(String, Entry)> = Vec::new();
+        let mut rows: Vec<(String, Vec<Entry>)> = Vec::new();
+        for (at, (id, name)) in artists.iter().take(NEW_FROM).enumerate() {
+            let Ok(got) = self.get(&format!("/artists/{id}/albums?limit=10&include_groups=album,single")) else {
+                continue;
+            };
+            let items = got["items"].as_array().cloned().unwrap_or_default();
+            let read = |item: &Value| entry(item, &Value::String(artists_of(item)));
+            // Of each artist the newest two, so that no one of them fills the row.
+            let mut latest: Vec<(String, Entry)> = items.iter().filter_map(|item| Some((item["release_date"].as_str()?.to_string(), read(item)?))).filter(|(date, _)| is_new(date, now() / 86_400)).collect();
+            latest.sort_by(|a, b| b.0.cmp(&a.0));
+            new.extend(latest.into_iter().take(2));
+            if at < MORE_FROM {
+                rows.push((format!("{}{name}", crate::browse::MORE_FROM), items.iter().filter_map(read).take(ROW).collect()));
+            }
+        }
+        new.sort_by(|a, b| b.0.cmp(&a.0));
+        more("New releases for you".into(), new.into_iter().map(|(_, album)| album).take(ROW).collect());
+        rows.into_iter().filter(|(_, albums)| albums.len() > 1).for_each(|(title, albums)| more(title, albums));
+        more("Popular on Spotify".into(), POPULAR.iter().filter_map(|id| self.named_by_its_page(&format!("spotify:playlist:{id}"))).map(|list| Entry { by: "Spotify".into(), ..list }).collect());
+        let kept = self.get(&format!("/me/episodes?limit={ROW}")).ok().and_then(|got| Some(got["items"].as_array()?.iter().filter_map(|item| Some(Entry { by: item["episode"]["show"]["name"].as_str().unwrap_or_default().to_string(), ..episode(&item["episode"])? })).collect::<Vec<_>>())).unwrap_or_default();
+        more("Episodes you saved".into(), kept);
+    }
+
     fn playlist(&self, uri: &str) -> Option<Entry> {
         let id = uri.rsplit(':').next()?;
         let got = self.get(&format!("/playlists/{id}?fields=name,uri,images,owner(display_name)")).ok()?;
@@ -181,6 +246,28 @@ impl Api {
         let id = uri.rsplit(':').next().unwrap_or_default();
         if uri.ends_with(":collection") {
             self.pages("/me/tracks", "", |item| track(&item["track"]), &mut more)
+        } else if uri.contains(":artist:") {
+            // An artist's songs are only found by looking for them: ten at a time.
+            let name = self.get(&format!("/artists/{id}"))?["name"].as_str().unwrap_or_default().to_string();
+            let mut known: Vec<Entry> = Vec::new();
+            for page in 0..5 {
+                let got = self.get(&format!("/search?type=track&limit=10&offset={}&q={}", page * 10, percent(&format!("artist:\"{name}\""))))?;
+                let items = got["tracks"]["items"].as_array().cloned().unwrap_or_default();
+                let theirs = |item: &Value| item["artists"].as_array().is_some_and(|all| all.iter().any(|one| one["id"].as_str() == Some(id)));
+                let mut page: Vec<Entry> = Vec::new();
+                for song in items.iter().filter(|item| theirs(item)).filter_map(track) {
+                    if !known.iter().any(|one| one.title == song.title) {
+                        known.push(song.clone());
+                        page.push(song);
+                    }
+                }
+                *self.songs_of.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = (uri.to_string(), known.iter().map(|song| song.uri.clone()).collect());
+                more(page);
+                if items.len() < 10 {
+                    break;
+                }
+            }
+            Ok(())
         } else if uri.contains(":album:") {
             self.pages(&format!("/albums/{id}/tracks"), "", track, &mut more)
         } else {
@@ -208,7 +295,8 @@ impl Api {
 
     fn start_on(&self, id: &str, context: &str, uri: &str) -> Result<(), String> {
         let token = self.token()?;
-        let body = json!({ "context_uri": context, "offset": { "uri": uri } });
+        let songs = self.songs_of.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        let body = if songs.0 == context && songs.1.iter().any(|song| song == uri) { json!({ "uris": songs.1, "offset": { "uri": uri } }) } else { json!({ "context_uri": context, "offset": { "uri": uri } }) };
         self.agent.put(format!("{API}/me/player/play?device_id={id}")).header("Authorization", format!("Bearer {token}")).header("Content-Type", "application/json").send(body.to_string()).map(|_| ()).map_err(|error| format!("play: {error}"))
     }
 
@@ -298,7 +386,7 @@ fn finish(client_id: &str, file: &Path, code: &str, verifier: &str) -> Result<St
     let form = [("grant_type", "authorization_code"), ("code", code), ("redirect_uri", REDIRECT), ("client_id", client_id), ("code_verifier", verifier)];
     let mut login = Login { client_id: client_id.to_string(), ..Login::default() };
     take(&mut login, &token_call(&agent, &form).map_err(|why| told(&why))?)?;
-    let api = Api { file: file.to_path_buf(), login: Mutex::new(login), agent, device: Mutex::default() };
+    let api = Api { file: file.to_path_buf(), login: Mutex::new(login), agent, device: Mutex::default(), songs_of: Mutex::default() };
     let me = api.get("/me").map_err(|why| told(&why))?;
     {
         let mut login = api.login();
@@ -491,6 +579,41 @@ pub(crate) fn entry(item: &Value, by: &Value) -> Option<Entry> {
     Some(Entry { title: item["name"].as_str()?.to_string(), by: by.as_str().unwrap_or_default().to_string(), uri: item["uri"].as_str()?.to_string(), image, thumb, ..Entry::default() })
 }
 
+fn artists_of(item: &Value) -> String {
+    artists(item)
+}
+
+/// From the liked songs, the last first: the albums they are on, each once, and the artists by how many of the songs
+/// are theirs (their id and name).
+fn from_likes(likes: &[Value]) -> (Vec<Entry>, Vec<(String, String)>) {
+    let mut albums: Vec<Entry> = Vec::new();
+    let mut artists: Vec<(String, String, usize)> = Vec::new();
+    for song in likes {
+        let album = &song["album"];
+        if let Some(album) = entry(album, &Value::String(artists_of(album))).filter(|album| !albums.iter().any(|known| known.uri == album.uri)) {
+            albums.push(album);
+        }
+        if let (Some(id), Some(name)) = (song["artists"][0]["id"].as_str(), song["artists"][0]["name"].as_str()) {
+            match artists.iter_mut().find(|(known, ..)| known == id) {
+                Some((_, _, count)) => *count += 1,
+                None => artists.push((id.to_string(), name.to_string(), 1)),
+            }
+        }
+    }
+    artists.sort_by_key(|(_, _, count)| std::cmp::Reverse(*count));
+    (albums, artists.into_iter().map(|(id, name, _)| (id, name)).collect())
+}
+
+/// Whether a release of `date` ("2026-10-15", or a year alone) is new on the day `today` (days since 1970).
+fn is_new(date: &str, today: u64) -> bool {
+    let mut parts = date.split('-').map(|part| part.parse::<u64>().unwrap_or(1));
+    let (Some(year), month, day) = (parts.next(), parts.next().unwrap_or(1), parts.next().unwrap_or(1)) else {
+        return false;
+    };
+    let then = year.saturating_sub(1970) * 1461 / 4 + (month - 1) * 153 / 5 + day;
+    then + NEW_FOR >= today
+}
+
 /// What the plays were played from, the latest first, each once, `most` at most: the URI of the playlist
 /// (or of the liked songs) or else of the song's album, and that album, to show when the playlist cannot
 /// be named.
@@ -520,7 +643,8 @@ fn episode(item: &Value) -> Option<Entry> {
     let seconds = item["duration_ms"].as_f64().unwrap_or(0.0) / 1000.0;
     let point = &item["resume_point"];
     let heard = if point["fully_played"].as_bool() == Some(true) { 1.0 } else if seconds > 0.0 { (point["resume_position_ms"].as_f64().unwrap_or(0.0) / 1000.0 / seconds).clamp(0.0, 1.0) } else { 0.0 };
-    Some(Entry { seconds, heard, ..entry(item, &item["release_date"])? })
+    let about = item["description"].as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ").chars().take(ABOUT).collect();
+    Some(Entry { seconds, heard, about, ..entry(item, &item["release_date"])? })
 }
 
 pub(crate) fn artists(item: &Value) -> String {
@@ -634,6 +758,17 @@ fn lacks(agreed: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_liked_songs_give_their_albums_and_their_artists_by_how_many_songs_are_theirs() {
+        let song = |artist: &str, album: &str| json!({ "artists": [{ "id": artist, "name": artist.to_uppercase() }], "album": { "name": album, "uri": format!("spotify:album:{album}"), "artists": [{ "name": artist }], "images": [] } });
+        let (albums, artists) = from_likes(&[song("a", "one"), song("b", "two"), song("b", "two"), json!({}), song("b", "three")]);
+        assert_eq!(albums.iter().map(|album| (album.title.as_str(), album.by.as_str())).collect::<Vec<_>>(), [("one", "a"), ("two", "b"), ("three", "b")]);
+        assert_eq!(artists, [("b".to_string(), "B".to_string()), ("a".to_string(), "A".to_string())]);
+        // 27 December 2026.
+        let today = 20_814;
+        assert!(is_new("2026-10-15", today) && is_new("2026-05-12", today) && !is_new("2025-10-17", today) && !is_new("2015", today) && !is_new("", today));
+    }
 
     #[test]
     fn the_challenge_is_written_as_the_login_wants_it() {

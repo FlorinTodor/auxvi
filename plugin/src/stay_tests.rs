@@ -24,6 +24,10 @@ const SD: u32 = keys::STICK_DOWN;
 const SL: u32 = keys::STICK_LEFT;
 const SR: u32 = keys::STICK_RIGHT;
 const PB: u32 = keys::ESCAPE;
+/// The right stick pressed in: the way into the panel.
+const RS: u32 = keys::PAD_RS;
+const LB: u32 = keys::PAD_LB;
+const RB: u32 = keys::PAD_RB;
 
 fn entries(kind: &str, count: usize) -> Vec<Entry> {
     (0..count).map(|number| Entry { title: format!("{kind} {number}"), uri: format!("spotify:{kind}:{number}"), ..Entry::default() }).collect()
@@ -115,7 +119,7 @@ fn let_go_and_it_is_gone_within_half_a_second() {
     drive.press(L).wait(100);
     assert!(!drive.stay.is_shown(), "a press that may be a tap shows nothing");
     drive.wait(1500);
-    assert!(drive.stay.is_shown() && !drive.stay.is_inside() && drive.stay.told() == Told { hidden: hold::DOWN, menu: false, stick: Stick::NoDown, triggers: false });
+    assert!(drive.stay.is_shown() && !drive.stay.is_inside() && drive.stay.told() == Told { hidden: hold::DOWN | hold::B | hold::RS, menu: false, stick: Stick::NoDown, triggers: false });
     assert_eq!((drive.stay.strength(drive.now), drive.stay.foot(true, Some(10))), (1.0, Foot::Peek { pad: true }));
     drive.let_go(L).wait(300);
     assert!(drive.stay.is_shown() && drive.stay.strength(drive.now) < 0.7);
@@ -159,11 +163,11 @@ fn opened_again_after_scrolling_the_page_is_back_at_its_top() {
     }
     // On a pad, Left let go and held again; the grid of another kind too.
     let mut drive = Drive::on_a_pad();
-    drive.press(L).wait(400).tap(&[SD, SR, SR, SD, SD, SD]);
+    drive.press(L).wait(400).tap(&[RS, RB, RB, SD, SD]);
     assert_eq!((drive.at(), drive.browser.first_row()), (Stop::Card(10), 1));
     drive.let_go(L).wait(600).press(L).wait(400);
     assert_eq!((drive.at(), drive.browser.first_row()), (Stop::Tab(PLAYLISTS), 0));
-    drive.tap(&[SD, SD]);
+    drive.tap(&[RS]);
     assert_eq!(drive.at(), Stop::Card(0));
 }
 
@@ -303,7 +307,7 @@ fn is_it_working_is_opened_and_left_with_a_pad_and_with_a_keyboard() {
     assert_eq!(drive.at(), Stop::Tab(SETTINGS));
 
     let mut drive = Drive::on_a_pad();
-    drive.press(L).wait(700).tap(&[SD, SR, SR, SR, SR, SR, SR, A]);
+    drive.press(L).wait(700).tap(&[RS, LB, SU, SR, A]);
     assert_eq!((drive.at(), drive.stay.is_inside()), (Stop::CheckPage, true));
     // Read for as long as Left is held; let go of, all of it is gone.
     drive.wait(20_000);
@@ -382,7 +386,7 @@ fn it_goes_when_nothing_is_pressed_when_b_is_kept_down_and_when_the_drive_change
 fn a_stall_of_the_game_does_not_throw_out_who_still_holds_the_menu() {
     // On a pad, in the panel: the highlight stays where it was and A is still the panel's.
     let mut drive = Drive::on_a_pad();
-    drive.press(L).wait(400).tap(&[SD, SR]);
+    drive.press(L).wait(400).tap(&[RS, SR]);
     let at = drive.at();
     drive.now += Duration::from_millis(1600);
     drive.wait(33);
@@ -397,7 +401,7 @@ fn a_stall_of_the_game_does_not_throw_out_who_still_holds_the_menu() {
     }
     // Let go while the game stood still, as for its pause menu: gone.
     let mut drive = Drive::on_a_pad();
-    drive.press(L).wait(400).tap(&[SD]).let_go(L);
+    drive.press(L).wait(400).tap(&[RS]).let_go(L);
     drive.now += Duration::from_secs(3);
     drive.wait(33);
     assert_eq!((drive.stay.is_shown(), drive.gone()), (false, Some(Why::Paused)));
@@ -406,7 +410,7 @@ fn a_stall_of_the_game_does_not_throw_out_who_still_holds_the_menu() {
 #[test]
 fn with_the_menu_held_the_station_can_be_changed_and_x_and_y_do_the_two_usual_things() {
     let mut drive = Drive::new();
-    drive.press(L).wait(500).tap(&[keys::PAD_X, keys::PAD_Y]);
+    drive.press(L).wait(500).tap(&[keys::PAD_X, keys::PAD_Y]).wait(400);
     assert_eq!(drive.acts, [Act::Shown, Act::Pause, Act::Track(true)]);
     // On to the next station and back with the menu still open: it goes with the station and comes with it.
     drive.facts.tuned = false;
@@ -460,8 +464,8 @@ fn backspace_takes_a_letter_away_while_typing_and_kept_down_it_closes() {
     drive.let_go(BACKSPACE);
     // A pad's B goes back whatever stands there.
     drive.pad = true;
-    drive.press(L).wait(500).tap(&[SD, SD, PB]);
-    assert_eq!((drive.browser.search.text.as_str(), drive.at()), ("q", Stop::Tab(SEARCH)));
+    drive.press(L).wait(500).tap(&[RS, PB]);
+    assert_eq!((drive.browser.search.text.as_str(), drive.stay.is_inside(), drive.stay.is_shown()), ("q", false, true));
 }
 
 #[test]
@@ -547,10 +551,10 @@ fn the_keys_are_the_buttons_and_a_keyboards_escape_is_not_b() {
 #[test]
 fn on_a_pad_left_is_held_the_right_stick_moves_and_letting_go_ends_it() {
     let mut drive = Drive::on_a_pad();
-    drive.press(L).wait(700).tap(&[SD]);
-    assert_eq!((drive.stay.is_inside(), drive.at()), (true, Stop::Tab(HOME)));
+    drive.press(L).wait(700).tap(&[RS]);
+    assert_eq!((drive.stay.is_inside(), drive.at()), (true, Stop::Card(0)));
     // To a song in a playlist and back up, Left held throughout; nothing closes it, however long it takes.
-    drive.tap(&[SR, SR, SD, SR, SL, A, SD, SD]);
+    drive.tap(&[RB, RB, SR, SL, A, SD, SD]);
     assert_eq!(drive.at(), Stop::Row(1));
     drive.wait(60_000).tap(&[SU, A]).wait(5000);
     assert_eq!((drive.played.as_slice(), drive.stay.is_inside(), drive.at()), (["spotify:track:0".to_string()].as_slice(), true, Stop::Row(0)));
@@ -558,13 +562,13 @@ fn on_a_pad_left_is_held_the_right_stick_moves_and_letting_go_ends_it() {
     drive.tap(&[PB]);
     assert_eq!(drive.at(), Stop::Card(0));
     drive.acts.clear();
-    drive.tap(&[keys::PAD_X, keys::PAD_Y]);
+    drive.tap(&[keys::PAD_X, keys::PAD_Y]).wait(400);
     assert_eq!(drive.acts, [Act::Pause, Act::Track(true)]);
     // Let go: gone at once, and the game has everything back.
     drive.let_go(L).wait(400);
     assert_eq!((drive.stay.is_shown(), drive.gone(), drive.stay.told()), (false, Some(Why::LetGo), Told::default()));
     drive.acts.clear();
-    drive.tap(&[SD, SU, A, PB, D]).wait(3000);
+    drive.tap(&[SD, SU, RS, A, PB, D]).wait(3000);
     assert!(drive.acts.is_empty(), "{:?}", drive.acts);
 }
 
@@ -572,6 +576,7 @@ fn on_a_pad_left_is_held_the_right_stick_moves_and_letting_go_ends_it() {
 fn on_a_pad_the_game_sees_left_held_all_through_and_none_of_the_presses() {
     let mut drive = Drive::on_a_pad();
     drive.press(L).wait(700);
+    drive.tap(&[RS]);
     for key in [SD, SR, SR, SD, SR, A, SD, SD, SU, PB, SL, keys::PAD_X] {
         drive.press(key).wait(60);
         let told = drive.stay.told();
@@ -583,30 +588,30 @@ fn on_a_pad_the_game_sees_left_held_all_through_and_none_of_the_presses() {
 }
 
 #[test]
-fn on_a_pad_b_on_the_top_row_gives_the_stick_back_to_the_radio_menu() {
+fn on_a_pad_b_with_nothing_opened_gives_the_stick_back_to_the_radio_menu() {
     let mut drive = Drive::on_a_pad();
-    drive.press(L).wait(700).tap(&[SD, SR]).press(PB).wait(60).let_go(PB).wait(33);
+    drive.press(L).wait(700).tap(&[RS, RB]).press(PB).wait(60).let_go(PB).wait(33);
     assert!(drive.stay.is_shown() && !drive.stay.is_inside());
     drive.wait(100);
-    assert_eq!(drive.stay.told(), Told { hidden: hold::DOWN, menu: false, stick: Stick::NoDown, triggers: false });
-    // Up, left and right are the game's now, and down goes in again, where one was.
+    assert_eq!(drive.stay.told(), Told { hidden: hold::DOWN | hold::B | hold::RS, menu: false, stick: Stick::NoDown, triggers: false });
+    // The stick is the game's now, and pressed it goes in again, where one was.
     drive.tap(&[SU, SR]);
     assert!(!drive.stay.is_inside());
-    drive.tap(&[SD]);
-    assert_eq!((drive.stay.is_inside(), drive.at()), (true, Stop::Tab(SEARCH)));
+    drive.tap(&[RS]);
+    assert_eq!((drive.stay.is_inside(), drive.at()), (true, Stop::Cell(0)));
     // B kept down from deep inside: out, and that B does not reach the game.
     drive.tap(&[SD]).press(PB).wait(800);
     assert!(!drive.stay.is_inside() && drive.stay.told().hidden & hold::B != 0);
     drive.wait(500);
     assert!(drive.stay.is_shown() && drive.stay.told().hidden & hold::B != 0);
     drive.let_go(PB).wait(60);
-    assert_eq!(drive.stay.told().hidden & hold::B, 0);
+    assert_eq!((drive.stay.told().hidden, drive.stay.told().stick), (hold::DOWN | hold::B | hold::RS, Stick::NoDown));
 }
 
 #[test]
 fn on_a_pad_a_thumb_that_slips_or_rolls_has_not_let_go() {
     let mut drive = Drive::on_a_pad();
-    drive.press(L).wait(700).tap(&[SD, SR, SR, SD]);
+    drive.press(L).wait(700).tap(&[RS, RB, RB]);
     drive.let_go(L).wait(150).press(L).wait(500);
     assert_eq!((drive.stay.is_inside(), drive.at()), (true, Stop::Card(0)));
     // Askew on the D-pad, Left still down: no step.
@@ -617,13 +622,6 @@ fn on_a_pad_a_thumb_that_slips_or_rolls_has_not_let_go() {
     assert_eq!((drive.stay.is_inside(), drive.at()), (true, Stop::Card(COLUMNS)));
     drive.press(L).wait(60).let_go(D).wait(800);
     assert_eq!((drive.stay.is_inside(), drive.at()), (true, Stop::Card(COLUMNS)));
-    // Rolled in: Down that goes in is no second step when Left comes up.
-    let mut drive = Drive::on_a_pad();
-    drive.press(L).wait(700).press(D).wait(100).let_go(L).wait(200).press(L).wait(50).let_go(D).wait(500);
-    assert_eq!((drive.stay.is_inside(), drive.at()), (true, Stop::Tab(HOME)));
-    // While it is let go the stick is the camera's: it moves nothing.
-    drive.let_go(L).wait(33).press(SR).wait(66).let_go(SR).press(L).wait(100);
-    assert_eq!((drive.stay.is_inside(), drive.at()), (true, Stop::Tab(HOME)));
 }
 
 #[test]
@@ -666,4 +664,110 @@ fn b_held_with_a_trigger_is_the_volume_and_the_car_does_not_feel_it() {
     assert_eq!(pad.update(&[], |_| false, at + 3 * CLOSE_HOLD + FRAME), []);
     assert_eq!((pad.triggers(&[], |_| true, at + 4 * CLOSE_HOLD), pad.trigger.is_some()), (None, true));
     assert_eq!((pad.triggers(&[], |_| false, at + 5 * CLOSE_HOLD), pad.trigger), (None, None));
+}
+
+#[test]
+fn lb_and_rb_turn_the_kinds_from_anywhere_and_the_stations_stay() {
+    let mut drive = Drive::on_a_pad();
+    drive.press(L).wait(700);
+    // Held open and no more: they change the station, which is the game's.
+    assert_eq!(drive.stay.told().hidden & (hold::LB | hold::RB), 0);
+    drive.tap(&[RB]);
+    assert_eq!((drive.stay.is_inside(), drive.browser.tab), (false, HOME));
+    drive.tap(&[RS]);
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        drive.press(RB).wait(60);
+        assert_eq!(drive.stay.told().hidden & (hold::LB | hold::RB), hold::LB | hold::RB);
+        drive.let_go(RB).wait(100);
+        seen.push((drive.browser.tab, drive.at()));
+    }
+    assert_eq!(seen, [(SEARCH, Stop::Cell(0)), (PLAYLISTS, Stop::Card(0)), (PODCASTS, Stop::Card(0)), (ALBUMS, Stop::Card(0)), (SETTINGS, Stop::Setting(0)), (HOME, Stop::Card(0))]);
+    // Out of an opened playlist, and round the other way.
+    drive.tap(&[RB, RB, A, SD, SD, LB]);
+    assert_eq!((drive.browser.tab, drive.at(), drive.browser.detail.is_none()), (SEARCH, Stop::Cell(0), true));
+    drive.tap(&[LB, LB]);
+    assert_eq!((drive.browser.tab, drive.at()), (SETTINGS, Stop::Setting(0)));
+    // Left with one of them down, the game does not get it.
+    drive.press(RB).wait(60).let_go(L).wait(400);
+    assert!(!drive.stay.is_shown() && drive.stay.told().hidden & hold::RB != 0);
+    drive.let_go(RB).wait(60);
+    assert_eq!(drive.stay.told(), Told::default());
+}
+
+#[test]
+fn y_once_is_the_next_track_and_twice_the_previous_one_held_open_and_inside() {
+    let mut drive = Drive::on_a_pad();
+    drive.press(L).wait(700);
+    for _ in 0..2 {
+        drive.acts.clear();
+        drive.tap(&[keys::PAD_Y]).wait(400);
+        assert_eq!(drive.acts, [Act::Track(true)]);
+        drive.tap(&[keys::PAD_Y, keys::PAD_Y]).wait(1000);
+        assert_eq!(drive.acts, [Act::Track(true), Act::Track(false)], "twice is not the next one too");
+        // Kept down it is one press.
+        drive.press(keys::PAD_Y).wait(1500).let_go(keys::PAD_Y).wait(100);
+        assert_eq!((drive.acts.len(), drive.acts[2]), (3, Act::Track(true)));
+        drive.tap(&[RS]);
+    }
+    // The menu let go right after a press: it counts.
+    let mut drive = Drive::on_a_pad();
+    drive.press(L).wait(700).tap(&[keys::PAD_Y]).let_go(L).wait(800);
+    assert_eq!(drive.acts.iter().filter(|act| **act == Act::Track(true)).count(), 1, "{:?}", drive.acts);
+}
+
+/// Pushed down the right stick opens nothing, and does not leave the radio either.
+#[test]
+fn on_a_pad_the_stick_opens_the_panel_pressed_and_not_pushed() {
+    let mut drive = Drive::on_a_pad();
+    drive.press(L).wait(700).tap(&[SD, D]);
+    assert!(drive.stay.is_shown() && !drive.stay.is_inside() && drive.stay.told().stick == Stick::NoDown);
+    drive.tap(&[RS]);
+    assert!(drive.stay.is_inside() && drive.stay.told().hidden & hold::RS != 0);
+}
+
+#[test]
+fn the_volume_is_there_as_soon_as_the_menu_is_held_open_and_with_the_gas_already_down() {
+    const RT: u32 = keys::PAD_RT;
+    const LT: u32 = keys::PAD_LT;
+    let volumes = |drive: &Drive| drive.acts.iter().filter_map(|act| if let Act::Volume(up) = act { Some(*up) } else { None }).collect::<Vec<_>>();
+    for inside in [false, true] {
+        let mut drive = Drive::on_a_pad();
+        drive.press(L).wait(700);
+        if inside {
+            drive.tap(&[RS]);
+        }
+        drive.press(PB).wait(60).press(RT).wait(60);
+        assert_eq!((volumes(&drive), drive.stay.told().triggers), (vec![true], true));
+        drive.let_go(RT).wait(60).tap(&[LT]).let_go(PB).wait(100);
+        assert_eq!((volumes(&drive), drive.stay.told().triggers, drive.stay.is_inside()), (vec![true, false], false, inside));
+        // Driving, the gas down: a short B is B, held on it is the volume, and the car has the gas back with B up.
+        drive.acts.clear();
+        drive.press(RT).wait(300);
+        assert!(!drive.stay.told().triggers);
+        drive.press(PB).wait(500);
+        assert_eq!((volumes(&drive), drive.stay.told().triggers, drive.stay.is_inside()), (vec![true], true, inside));
+        drive.wait(600);
+        assert!(volumes(&drive).len() > 2);
+        drive.let_go(PB).wait(60);
+        assert_eq!((drive.stay.told().triggers, drive.stay.is_inside()), (false, inside));
+        let before = volumes(&drive).len();
+        drive.tap(&[PB]).wait(300);
+        assert_eq!((volumes(&drive).len(), drive.stay.is_inside()), (before, false));
+    }
+}
+
+#[test]
+fn with_the_radio_off_nothing_is_shown_and_no_button_is_kept() {
+    let mut drive = Drive::on_a_pad();
+    drive.facts.tuned = false;
+    drive.press(L).wait(700).tap(&[RS, keys::PAD_X, keys::PAD_Y, RB]);
+    assert!(drive.acts.is_empty() && !drive.stay.is_shown() && drive.stay.told() == Told::default());
+    // Switched on with the menu open it comes, switched off again it goes.
+    drive.facts.tuned = true;
+    drive.wait(400);
+    assert!(drive.stay.is_shown());
+    drive.facts.tuned = false;
+    drive.wait(60);
+    assert_eq!((drive.stay.is_shown(), drive.gone()), (false, Some(Why::TunedAway)));
 }

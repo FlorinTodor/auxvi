@@ -18,8 +18,12 @@ and your playlists, albums, podcasts and search open right under the radio bar.
 
 ![AuxVI: your Spotify library with covers, under GTA VI's radio menu](docs/media/home.jpg)
 
-- **Browse while you drive.** Home, Search, Playlists, Podcasts and Albums as covers. Hold D-pad Left, move
-  with the right stick, `A` plays. The triggers stay the car's.
+- **Browse while you drive.** Home, Search, Playlists, Podcasts and Albums as covers. Hold D-pad Left, press
+  the right stick in, move with it, `LB` and `RB` change the page, `A` plays. The triggers stay the car's.
+- **See what plays while you drive.** New in 0.10.0: a small widget on the map names the song, and the
+  game's own windows (the next turn, for one) move up on top of it. It can be switched off in the panel's Settings (**Driving widget**).
+- **Your own files too.** New in 0.10.0: **My music**, a second station that plays the MP3, FLAC, WAV, OGG and M4A files
+  on your PC. [More](#my-music)
 - **It follows you out of the car.** On foot the same menu works through the game's own headphones. There is a
   Spotify app for the in-game phone too: press play there and your character puts their headphones on. The phone
   app is off as it comes; `phone = yes` in `plugins/spotify_radio.ini` switches it on.
@@ -85,8 +89,8 @@ not run it, use the zip.
    update by hand is the same: unpack the newer zip over the old files; your settings and your login stay.
    From 0.9.0 on AuxVI [updates itself](#updates).
 
-**Then play.** Start the game, get in a car, hold the radio button and go to the Spotify tile. Push the right stick
-down, choose where your music comes from, and pick something. YouTube Free plays at once; Spotify Free asks you to sign
+**Then play.** Start the game, get in a car, hold the radio button and go to the Spotify tile. Press the right stick
+in, choose where your music comes from, and pick something. YouTube Free plays at once; Spotify Free asks you to sign
 in once; for Spotify Premium there are [a few more steps](#connect-spotify-once-in-the-game).
 
 The zip holds the plugin (`plugins/spotify_radio.asi`), the licence, the disclaimer and an `INSTALL.txt`
@@ -135,6 +139,8 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
   covers; open one for its songs or episodes, with Play and Shuffle. A now-playing card with cover,
   progress and time sits next to it. It appears by itself when the menu is on the station and goes away
   with it.
+- **Home, laid out like Spotify's own.** The next episodes of your podcasts, Jump back in, Recents, albums with songs you
+  like, your favourite artists, their new releases, and more. With Spotify Premium connected.
 - **Search.** Next to Home in the same panel: a QWERTY keyboard for the right stick, and
   what Spotify finds under them as covers (songs, albums, playlists, podcasts), to play or open.
 - **Shuffle, repeat, the queue and your devices.** Three chips above the cover flip shuffle and repeat
@@ -193,9 +199,9 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
   copied there, fills in the form for your Spotify app, opens the login). On the same page: subtitles on or off, a volume boost,
   how much of the game shows through the panel, its colour, and how long it stays without a press.
   What you set is kept between sessions.
-- **Made for the pad.** Hold D-pad Left, and the right stick moves, `A` picks, `B` goes back. The triggers stay the
-  car's. Let go of the radio button and the panel is gone. Keyboard keys exist for all of it.
-- **Light.** It takes about 3 % of one processor core, and no frames that could be measured:
+- **Made for the pad.** Hold D-pad Left, and the right stick moves, `LB` and `RB` change the page, `A` picks, `B` goes
+  back. The triggers stay the car's, but for the volume while `B` is held. Let go of the radio button and the panel is gone. Keyboard keys exist for all of it.
+- **Light.** With and without the mod, the time per frame came out the same within what could be measured:
   [the numbers](#what-it-costs-the-game). With Spotify Premium no browser runs beside the game; Spotify Free and
   YouTube use a small hidden one, [only while they play](#what-it-costs-the-game). Inside the game the plugin holds 3 to 4 MB of memory
   before its panel is first opened, 8 to 15 MB while the panel is open and 4 to 6 MB once it is closed
@@ -272,6 +278,25 @@ and the mod never sees your password. To sign out for good, delete that folder w
 
 ## What it costs the game
 
+**With and without the mod** (0.10.0, 27 December 2026). The game was started six times, three with the mod and three
+without, in turns: the same save, the same parked car and the same camera. With the mod, Spotify Free played and the
+driving widget was on screen. 19,686 frames in all.
+
+| | Without the mod | With the mod | Difference (95 % range) |
+| --- | --- | --- | --- |
+| Time per frame, mean | 36.43 ms | 36.50 ms | +0.08 ms (± 0.82) |
+| 99 % of the frames took at most | 39.60 ms | 39.57 ms | -0.03 ms (± 0.77) |
+| Graphics memory | 7,622 MB | 7,623 MB | +1 MB (± 23) |
+
+- No difference stands out from how much one start of the game differs from the next. One smaller than about 0.8 ms
+  would not have shown.
+- The mod's own work on the game's script thread, timed directly: about 0.18 ms per frame with music and the widget,
+  0.26 ms with the panel open; at most 2.1 ms in one frame while the panel was used.
+- PC: VODKA, i9-14900K, RTX 3080 Ti, 1920 x 1080, the graphics card at its limit. Not measured there: Spotify Premium,
+  YouTube, driving, a PC whose processor is the limit.
+
+**Earlier measurements**
+
 **In short: 43 to 65 MB of memory and about 0.2 % of the processor while a song plays with Spotify Free or YouTube Free.**
 The Spotify app on the same PC (i9-14900K) held 497 MB, read the same way. It goes higher for a moment while a song
 loads, and parts of Edge that Windows shares with other programs are not counted.
@@ -347,25 +372,28 @@ not in the figures and which figure was read in which launch is in [MEMORY.md](M
 The same with headphones or earbuds on, on foot: the game sells them at its Electronics shops, and with them
 on D-pad Left opens its radio menu there too.
 
-1. **Hold D-pad Left** on the Spotify station, and keep it held. The radio menu opens with your library
-   under it, the world slowed behind them. Let go and all of it is gone.
-2. **Push the right stick down**, into the panel (on a keyboard: the Down arrow; there you can let go of Left). You are on the row Home, Search, Playlists, Podcasts, Albums, Settings:
-   left and right change it, Down goes into it.
+1. **Hold D-pad Left** on the Spotify station, and keep it held. The radio menu opens with a small bar under it: what
+   plays and its buttons, the world slowed behind them. Let go and all of it is gone.
+2. **Press the right stick in**, and you are in the panel (on a keyboard: the Down arrow; there you can let go of Left). You are on the row Home, Search, Playlists, Podcasts, Albums, Settings:
+   `LB` and `RB` change it from anywhere in the panel, Down goes into it.
 3. **`A` picks, `B` goes back** one step, and from the top row out of the panel.
 
 | Pad | Keyboard | Does |
 | --- | --- | --- |
 | *With the radio menu held open* | | |
-| right stick down | Down arrow | Go into the panel |
+| press the right stick in | Down arrow | Go into the panel |
 | `X` | `P` | Pause and play |
 | `Y` | `PageDown` | Next track |
+| `Y` twice | `PageUp` | Back to the song's start; near its start, the song before |
+| hold `B` + `RT` / `LT` | `]` `[` | Louder / quieter |
 | `X`, on one of the game's own stations | `/` (menu open or not) | Save the song that plays to your Liked Songs |
 | *In the panel, Left still held* | | |
 | right stick | arrows | Move (keep it pushed to keep moving) |
+| `LB` / `RB` | | The page before / the next page |
 | `A` | `Enter` | Open or play what is highlighted |
 | `B` | `Backspace` | One step back; on the top row: back to the radio menu (keyboard: close) |
 | let go of D-pad left | hold `Backspace` | Close from anywhere |
-| hold `A` + right stick left / right | `PageUp` `PageDown` | Previous / next track |
+| `Y` / `Y` twice | `PageDown` `PageUp` | Next / previous track |
 | hold `B` + `RT` / `LT` | `]` `[` | Louder / quieter |
 | hold `A` on a song | hold `Enter` | Add it to the queue |
 | hold `B` | hold Left arrow | Back to the game's radio menu |
@@ -373,7 +401,7 @@ on D-pad Left opens its radio menu there too.
 `Home` on the keyboard opens and closes the panel without the radio menu.
 
 While you are in the panel the game's radio menu stays open, with the world slowed behind it, until you leave
-the panel. The D-pad, the right stick, `A`, `B`, `X` and `Y` are kept from the game meanwhile; the triggers
+the panel. The D-pad, the right stick, `A`, `B`, `X`, `Y`, `LB` and `RB` are kept from the game meanwhile; the triggers
 (but for the volume, with `B`) and the left stick are not. Opened with a keyboard, the panel goes by itself a moment after you picked
 something to play, after 10 seconds without a press (Settings, "Closes by itself": 5 s, 10 s, 20 s, Until closed), and when
 you tune away, leave the car or open the pause menu.
@@ -381,6 +409,18 @@ you tune away, leave the car or open the pause menu.
 With the menu closed the keyboard still works while the station is on: `P` pauses, `,` `.` move ten
 seconds, and `End` tunes the car you sit in to the station without the menu. Every key can be changed in
 `plugins\spotify_radio.ini`.
+
+## My music
+
+A station of its own, with an orange note as its sign, next to the Spotify one. It plays the music files on your PC, with no
+account and no internet.
+
+- It starts with your Windows **Music** folder. For another one, copy the folder's path in Windows (Shift + right click,
+  *Copy as path*), then press **Music folder** in the panel's Settings on that station.
+- Each folder in it is a playlist, and each album named in the files is an album. Covers come from the files, or from a
+  `cover.jpg` or `folder.jpg` beside them.
+- MP3, FLAC, WAV, OGG and M4A. After you add songs, press **Songs** in Settings to look through the folder again.
+- It remembers the list, the song and the place in it for the next start.
 
 ## Add songs from your phone
 

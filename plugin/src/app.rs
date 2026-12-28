@@ -1007,17 +1007,17 @@ mod tests {
         go(&mut app, &around, &[Right, Right, Down]);
         assert_eq!(app.focus(&around), Focus::Card { row: 1, column: 1 });
         go(&mut app, &around, &[Left, Left, Down, Down, Down]);
-        // The first shelf holds what was played before the tiles: two of the ten.
-        assert_eq!((app.focus(&around), &home_rows(&library, 0)[4]), (Focus::Card { row: 4, column: 0 }, &HomeRow::Shelf("Recently played", entries("album", 10)[8..].to_vec())));
+        // The first shelf holds what was played before the tiles: three of the ten, the liked songs being the first tile.
+        assert_eq!((app.focus(&around), &home_rows(&library, 0)[4]), (Focus::Card { row: 4, column: 0 }, &HomeRow::Shelf("Recents", entries("album", 10)[7..].to_vec())));
         go(&mut app, &around, &[Down]);
         for _ in 0..9 {
             go(&mut app, &around, &[Right]);
         }
-        // "Your playlists": the liked songs and five playlists; Right stops at the last.
-        assert_eq!(app.focus(&around), Focus::Card { row: 5, column: 5 });
+        // "Your playlists": the liked songs and seven playlists; Right stops at the last.
+        assert_eq!(app.focus(&around), Focus::Card { row: 5, column: 7 });
         // A shelf keeps its place while the listener is elsewhere.
         go(&mut app, &around, &[Down, Right, Up]);
-        assert_eq!(app.focus(&around), Focus::Card { row: 5, column: 5 });
+        assert_eq!(app.focus(&around), Focus::Card { row: 5, column: 7 });
         // Its first cover is the liked songs: opened, with Play and Shuffle.
         for _ in 0..9 {
             go(&mut app, &around, &[Left]);

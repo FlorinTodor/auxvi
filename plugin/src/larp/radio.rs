@@ -131,14 +131,15 @@ impl Radio {
         let shown = |station: &u64| block::hash_of(*station).is_some_and(|hash| self.listings.iter().any(|listing| listing.hash == hash));
         let heard: Vec<u64> = ours.into_iter().filter(|station| !shown(station) && in_use(manager, *station)).collect();
         let room = STATIONS_MAX.saturating_sub(games.len() + heard.len()).min(if timer.is_some() { STATIONS_MAX } else { 1 });
-        let last = games.iter().filter_map(|station| settings_of(*station)).map(|settings| settings[SETTINGS_ORDER]).max().unwrap_or(0);
-        let stations: Vec<u64> = self.listings.iter().take(room).enumerate().map_while(|(at, listing)| self.station(listing, &games, timer, last + (at as u32 + 1) * ORDER_STEP)).collect();
+        let row: Vec<(u32, u32)> = games.iter().filter_map(|station| settings_of(*station)).filter(|settings| broadcast(settings[0])).map(|settings| (settings[SETTINGS_ORDER], settings[SETTINGS_NAME])).collect();
+        let (first, orders) = places(&row, self.listings.len());
+        let stations: Vec<u64> = self.listings.iter().take(room).enumerate().map_while(|(at, listing)| self.station(listing, &games, timer, orders[at])).collect();
         let stays = |station: &u64| games.contains(station) || heard.contains(station) || stations.contains(station);
         let mut kept: Vec<u64> = list.iter().copied().filter(stays).collect();
         kept.extend(stations.iter().filter(|station| !list.contains(station)));
         let entries: Vec<_> = self.listings.iter().zip(&stations).filter_map(|(listing, station)| Some((listing.hash, text::name_label(block::number(*station)?), listing.logo))).collect();
         let known: Vec<u32> = block::all().iter().filter(|block| !heard.contains(block)).filter_map(|block| block::hash_of(*block)).collect();
-        let listed = info::set(manager, &known, &entries);
+        let listed = info::set(manager, &known, &entries, first);
         if kept != list && !replace(manager, &list, &kept) {
             return;
         }
@@ -169,6 +170,16 @@ impl Radio {
             block::hash_of(current)
         };
         (own(), super::tune::in_car(), super::tune::carried())
+    }
+
+    /// Whether a radio that is on plays the station to the player: that of the car they sit in, and any at all
+    /// (the one they carry too). The player's own station, which stays what it was with the radio off, is no word of that.
+    pub fn plays(&self, hash: u32) -> (bool, bool) {
+        let (_, car, carried) = self.heard();
+        if car.is_some() && !super::tune::car_is_on() {
+            return (true, false);
+        }
+        (car == Some(hash), car == Some(hash) || (car.is_none() && carried == Some(hash)))
     }
 
     pub fn show_song(&self, hash: u32, title: &str, artist: &str) -> bool {
@@ -207,7 +218,7 @@ impl Radio {
         let stays = |station: &u64| block::number(*station).is_none() || in_use(manager, *station);
         let kept: Vec<u64> = list.iter().copied().filter(stays).collect();
         let gone: Vec<u32> = list.iter().filter(|station| !stays(station)).filter_map(|station| block::hash_of(*station)).collect();
-        info::set(manager, &gone, &[]);
+        info::set(manager, &gone, &[], None);
         let left = replace(manager, &list, &kept) && write(manager + CHANGED, 1u8);
         vicehook::log(&format!("{} stations taken off the radio {left}", gone.len()));
     }
@@ -273,6 +284,17 @@ pub fn on_the_air(hash: u32) -> Option<bool> {
 /// off the 22 stations of the radio's row, which have none of them, and those on demand, which all do).
 fn broadcast(flags: u32) -> bool {
     flags & NOT_BROADCAST == 0
+}
+
+/// Where `count` stations of ours stand: right after the first of the radio's row (`row`: the order number and
+/// the name of each of the game's in it). Gives that first one's name, and the order numbers of ours.
+fn places(row: &[(u32, u32)], count: usize) -> (Option<u32>, Vec<u32>) {
+    let mut sorted = row.to_vec();
+    sorted.sort_unstable();
+    let from = sorted.first().map_or(0, |(order, _)| *order);
+    let to = sorted.iter().map(|(order, _)| *order).find(|order| *order > from).unwrap_or(from.saturating_add(ORDER_STEP));
+    let step = ((to - from) / (count as u32 + 1)).max(1);
+    (sorted.first().map(|(_, name)| *name), (1..=count as u32).map(|at| from.saturating_add(at * step)).collect())
 }
 
 fn refresh(station: u64, hash: u32) -> Option<u64> {
@@ -442,6 +464,14 @@ mod tests {
     fn the_radios_row_is_told_from_what_is_on_demand() {
         assert!(broadcast(0xaaa0_0010) && broadcast(0xaaa0_0210));
         assert!(!broadcast(0xaaa0_1010) && !broadcast(0xaaa0_1210) && !broadcast(0xaaa0_0410));
+    }
+
+    #[test]
+    fn ours_stand_right_after_the_first_station_of_the_row() {
+        let row = [(3000, 30), (1000, 10), (2000, 20)];
+        assert_eq!((places(&row, 1), places(&row, 3)), ((Some(10), vec![1500]), (Some(10), vec![1250, 1500, 1750])));
+        // One station, or none, or two that share a number.
+        assert_eq!((places(&[(1000, 10)], 1), places(&[], 1), places(&[(5, 1), (5, 2), (6, 3)], 1)), ((Some(10), vec![1500]), (None, vec![500]), (Some(1), vec![6])));
     }
 
     #[test]

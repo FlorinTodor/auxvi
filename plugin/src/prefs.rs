@@ -39,11 +39,15 @@ pub const WINDOW: usize = 3;
 /// The row of the page that opens the choice of the source.
 pub const SOURCE_ROW: usize = 5;
 /// The rows of the page that are settings, in order (the account's rows come before them).
-pub const ROWS: usize = 8;
+pub const ROWS: usize = 9;
 /// The one of them that switches the updates.
 pub const UPDATES_ROW: usize = 6;
 /// And what the unseen player may take.
 pub const PLAYER_ROW: usize = 7;
+/// And the one that switches the widget over the map.
+pub const WIDGET_ROW: usize = 8;
+/// Those that mean something on the station of the listener's own files: words, panel, colour, how long it stays, widget.
+pub const LOCAL_ROWS: [usize; 5] = [0, 2, 3, 4, WIDGET_ROW];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Prefs {
@@ -62,6 +66,8 @@ pub struct Prefs {
     pub updates: bool,
     /// Which of `limit::LEVELS`.
     pub player: usize,
+    /// What plays stands over the map while driving.
+    pub widget: bool,
 }
 
 /// One row of the page: what it is called, what it is set to, and what it is for.
@@ -79,7 +85,7 @@ impl Prefs {
     pub fn first(subtitles: bool, gain: f32) -> Prefs {
         let boost = (0..BOOSTS.len()).min_by(|a, b| (BOOSTS[*a].1 - gain).abs().total_cmp(&(BOOSTS[*b].1 - gain).abs())).unwrap_or(0);
         // Songs' lyrics are off until asked for.
-        Prefs { words: if subtitles { 0 } else { WORDS.len() - 1 }, boost, glass: 2, accent: 0, stay: 1, source: 0, chosen: false, updates: true, player: 1 }
+        Prefs { words: if subtitles { 0 } else { WORDS.len() - 1 }, boost, glass: 2, accent: 0, stay: 1, source: 0, chosen: false, updates: true, player: 1, widget: true }
     }
 
     /// What the listener set, from `file`; what it does not say stays as in `first`.
@@ -103,6 +109,7 @@ impl Prefs {
                 "source" => prefs.source = source(value).unwrap_or(prefs.source),
                 "chosen" => prefs.chosen = value.eq_ignore_ascii_case("yes"),
                 "updates" => prefs.updates = !value.eq_ignore_ascii_case("off"),
+                "widget" => prefs.widget = !value.eq_ignore_ascii_case("off"),
                 "player" => prefs.player = among(&LEVELS.each_ref().map(|level| level.name)).unwrap_or(prefs.player),
                 _ => {}
             }
@@ -112,7 +119,7 @@ impl Prefs {
 
     pub fn save(&self, file: &Path) -> bool {
         let text = format!(
-            "subtitles = {}\nvolume_boost = {}\nglass = {}\naccent = {}\nstay = {}\nsource = {}\nchosen = {}\nupdates = {}\nplayer = {}\n",
+            "subtitles = {}\nvolume_boost = {}\nglass = {}\naccent = {}\nstay = {}\nsource = {}\nchosen = {}\nupdates = {}\nplayer = {}\nwidget = {}\n",
             WORDS[self.words].0,
             BOOSTS[self.boost].0,
             GLASS[self.glass].0,
@@ -121,7 +128,8 @@ impl Prefs {
             SOURCES[self.source],
             if self.chosen { "yes" } else { "no" },
             if self.updates { "On" } else { "Off" },
-            LEVELS[self.player].name
+            LEVELS[self.player].name,
+            if self.widget { "On" } else { "Off" }
         );
         std::fs::write(file, text).is_ok()
     }
@@ -139,6 +147,7 @@ impl Prefs {
             row("Music from", SOURCES[self.source], "Spotify or YouTube, with Premium or free: opens the four to choose from."),
             row("Automatic updates", if self.updates { "On" } else { "Off" }, updates),
             row("CPU and RAM", LEVELS[self.player].name, ["For YouTube and Spotify Free. Closes the player after 15 s of pause; a song then takes some seconds to start.", "For YouTube and Spotify Free. Closes the player after 90 s of pause.", "For YouTube and Spotify Free. Keeps the player for 10 minutes of pause; it holds more memory."][self.player]),
+            row("Driving widget", if self.widget { "On" } else { "Off" }, "Shows the song above the map while you drive on this station."),
         ]
     }
 
@@ -152,6 +161,7 @@ impl Prefs {
             4 => self.stay = (self.stay + 1) % STAYS.len(),
             5 => self.source = (self.source + 1) % SOURCES.len(),
             UPDATES_ROW => self.updates = !self.updates,
+            WIDGET_ROW => self.widget = !self.widget,
             PLAYER_ROW => self.player = (self.player + 1) % LEVELS.len(),
             _ => return None,
         }
@@ -215,7 +225,7 @@ mod tests {
     #[test]
     fn what_was_set_is_kept_and_read_back_and_a_spoilt_file_changes_nothing() {
         let first = Prefs::first(true, 3.0);
-        assert_eq!(first, Prefs { words: 0, boost: 1, glass: 2, accent: 0, stay: 1, source: 0, chosen: false, updates: true, player: 1 });
+        assert_eq!(first, Prefs { words: 0, boost: 1, glass: 2, accent: 0, stay: 1, source: 0, chosen: false, updates: true, player: 1, widget: true });
         assert_eq!((first.stay(), Prefs { stay: 3, ..first }.stay()), (Some(10), None));
         assert!(first.episodes() && !first.songs());
         let off = Prefs::first(false, 3.0);
@@ -229,7 +239,7 @@ mod tests {
             assert!(prefs.step(row).is_some());
         }
         assert_eq!(prefs.step(ROWS), None);
-        assert_eq!(prefs, Prefs { words: 1, boost: 2, glass: 3, accent: 1, stay: 2, source: 1, chosen: false, updates: false, player: 2 });
+        assert_eq!(prefs, Prefs { words: 1, boost: 2, glass: 3, accent: 1, stay: 2, source: 1, chosen: false, updates: false, player: 2, widget: false });
         assert!(prefs.free() && !prefs.window() && !first.window());
         prefs.chosen = true;
         assert!(prefs.episodes() && prefs.songs());

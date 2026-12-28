@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::desktop::Desktop;
+use crate::local::Local;
 use crate::soloist::{App, Link, Now, Soloist};
 use crate::tube::Tube;
 
@@ -37,11 +38,15 @@ pub struct Sound {
     free: AtomicBool,
     /// What plays there, and the browser it plays in.
     tube: Option<Arc<Tube>>,
+    /// The listener's own files; and whether their station is the one that is listened to and looked at. The other
+    /// source stays chosen underneath, and is what the other station gives.
+    local: Option<Arc<Local>>,
+    on_local: AtomicBool,
 }
 
 impl Sound {
     pub fn new(own: Arc<Soloist>, app: Option<Arc<Desktop>>) -> Sound {
-        Sound { own, app, from_app: AtomicBool::new(false), window: None, from_window: AtomicBool::new(false), free: AtomicBool::new(false), tube: None }
+        Sound { own, app, from_app: AtomicBool::new(false), window: None, from_window: AtomicBool::new(false), free: AtomicBool::new(false), tube: None, local: None, on_local: AtomicBool::new(false) }
     }
 
     /// The same with the YouTube Music window to choose as well.
@@ -49,14 +54,38 @@ impl Sound {
         Sound { tube: Some(Arc::new(Tube::new(folder, window.clone(), log))), window: Some(window), ..self }
     }
 
+    /// The same with the station of the listener's own files.
+    pub fn and_local(self, local: Option<Arc<Local>>) -> Sound {
+        Sound { local, ..self }
+    }
+
+    pub fn take_local(&self, on: bool) {
+        self.on_local.store(on && self.local.is_some(), Ordering::Relaxed);
+    }
+
+    /// The listener's own files, while theirs is the station.
+    pub fn local(&self) -> Option<&Arc<Local>> {
+        self.local.as_ref().filter(|_| self.on_local.load(Ordering::Relaxed))
+    }
+
+    /// The same, listened to or not.
+    pub fn local_itself(&self) -> Option<&Arc<Local>> {
+        self.local.as_ref()
+    }
+
+    /// The Spotify station's source is YouTube Music, whichever station is listened to.
+    pub fn window_chosen(&self) -> bool {
+        self.from_window.load(Ordering::Relaxed)
+    }
+
     /// An unseen browser plays: YouTube's player, or Spotify's for those without Premium.
     fn unseen(&self) -> bool {
-        self.is_window() || self.is_free()
+        self.window_chosen() || self.free.load(Ordering::Relaxed)
     }
 
     /// The browser's side, while it is the source.
     pub fn tube(&self) -> Option<&Arc<Tube>> {
-        self.tube.as_ref().filter(|_| self.unseen())
+        self.tube.as_ref().filter(|_| self.unseen() && self.local().is_none())
     }
 
     /// The same, chosen or not.
@@ -76,17 +105,17 @@ impl Sound {
     pub fn take_free(&self, on: bool) {
         let on = on && self.window.is_some();
         if self.free.swap(on, Ordering::Relaxed) != on {
-            self.own.park(on || self.is_window());
+            self.own.park(on || self.window_chosen());
         }
     }
 
     pub fn is_free(&self) -> bool {
-        self.free.load(Ordering::Relaxed)
+        self.free.load(Ordering::Relaxed) && self.local().is_none()
     }
 
     /// The sound is the YouTube Music window's: nothing of Spotify is started or asked then.
     pub fn is_window(&self) -> bool {
-        self.from_window.load(Ordering::Relaxed)
+        self.window_chosen() && self.local().is_none()
     }
 
     /// The window's side, chosen or not.
@@ -134,8 +163,8 @@ impl Sound {
 
     /// Where the Spotify app stands, when the station takes its sound from it.
     pub fn from(&self) -> App {
-        // What YouTube Music plays is picked here, as with the own player.
-        if self.unseen() { App::NotUsed } else { self.app().map_or(App::NotUsed, |app| app.app()) }
+        // What YouTube Music plays is picked here, as with the own player; and so are the listener's own files.
+        if self.unseen() || self.local().is_some() { App::NotUsed } else { self.app().map_or(App::NotUsed, |app| app.app()) }
     }
 
     /// The game wants `out.len() / 2` frames now. Never waits: what is not ready is silence.
@@ -147,6 +176,9 @@ impl Sound {
     }
 
     pub fn now(&self) -> Now {
+        if let Some(local) = self.local() {
+            return local.now();
+        }
         if let Some(tube) = self.tube() {
             return tube.now();
         }
@@ -173,6 +205,9 @@ impl Sound {
 
     /// Pauses or carries on. Gives whether it is paused now.
     pub fn toggle_pause(&self) -> bool {
+        if let Some(local) = self.local() {
+            return local.toggle_pause();
+        }
         if let Some(tube) = self.tube() {
             return tube.toggle_pause();
         }
@@ -180,6 +215,9 @@ impl Sound {
     }
 
     pub fn skip(&self, forward: bool) {
+        if let Some(local) = self.local() {
+            return local.skip(forward);
+        }
         if let Some(tube) = self.tube() {
             return tube.skip(forward);
         }
@@ -191,6 +229,10 @@ impl Sound {
 
     /// False when what plays cannot be moved in.
     pub fn seek_by(&self, seconds: f64) -> bool {
+        if let Some(local) = self.local() {
+            local.seek_by(seconds);
+            return true;
+        }
         if let Some(tube) = self.tube() {
             return tube.seek_by(seconds);
         }
@@ -205,16 +247,25 @@ impl Sound {
 
     /// One step louder or quieter. Gives the volume, 0 to 100.
     pub fn step_volume(&self, up: bool) -> u32 {
+        if let Some(local) = self.local() {
+            return local.step_volume(up);
+        }
         self.app().map_or_else(|| self.own.step_volume(up), |app| app.step_volume(up))
     }
 
     /// Gives whether shuffle is on now; None when what plays cannot be shuffled.
     pub fn toggle_shuffle(&self) -> Option<bool> {
+        if let Some(local) = self.local() {
+            return Some(local.toggle_shuffle());
+        }
         self.app().map_or_else(|| self.own.toggle_shuffle(), |app| app.toggle_shuffle())
     }
 
     /// Starts `uri` on the own player. False while the sound is the app's: it plays what is picked in it.
     pub fn play(&self, uri: &str) -> bool {
+        if let Some(local) = self.local() {
+            return local.play(uri, None);
+        }
         if self.app().is_some() {
             return false;
         }

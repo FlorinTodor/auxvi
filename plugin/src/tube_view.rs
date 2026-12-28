@@ -4,6 +4,7 @@
 //! listener on that bar the page shows what plays, large, beside what comes next. A part of `screen`; where
 //! each press lands on it is `grid::step_tube`'s.
 
+use crate::browse::SHELF;
 use super::*;
 use crate::browse::SEARCH;
 use crate::glass::{repeat_sign, section_sign, shuffle_sign, skip_sign};
@@ -45,7 +46,7 @@ const PLAY: [f32; 4] = [(L + 20 + 125 - 82) as f32, 494.0, 72.0, 72.0];
 const MIX: [f32; 4] = [(L + 20 + 125 + 24) as f32, 502.0, 56.0, 56.0];
 const ROWS_LEFT: i32 = 612;
 const ROW_STEP: i32 = 73;
-const SETTING_STEP: i32 = 52;
+const SETTING_STEP: i32 = 47;
 const KEYS: i32 = TOP;
 const KEYS_STEP: i32 = 31;
 const FOUND_TOP: i32 = 238;
@@ -105,6 +106,7 @@ fn round_ring([x, y, w, h]: [f32; 4], canvas: &mut Canvas) {
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn panel(screen: &mut Screen, browser: &Browser, library: &Library, now: &Now, hints: &Hints, lines: &[Line], look: Look) -> Vec<Sprite> {
+    let pad = screen.stay.pad();
     let settings = browser.tab == SETTINGS && browser.detail.is_none();
     let at_home = browser.tab == HOME && browser.detail.is_none();
     let checks = browser.check == At::Page;
@@ -127,10 +129,11 @@ pub(super) fn panel(screen: &mut Screen, browser: &Browser, library: &Library, n
         _ => format!("{} {}", browser.first_row(), cards.len()),
     };
     let on_song = crate::queue::song_on(browser, library).is_some();
-    let painted_for = format!("tube {view} {} {} {peeks} {} {} {} {} {hints:?} {} {on_song} {:?} {} {:?}", now.by, browser.tab, library.version(), now.uri, now.paused, now.cover, screen.player.version, screen.stay, crate::grid::back_word(browser), browser.chip);
+    let painted_for = format!("tube {view} {} {} {peeks} {} {} {} {} {hints:?} {} {on_song} {:?} {} {:?} {}", now.by, browser.tab, library.version(), now.uri, now.paused, now.cover, screen.player.version, screen.stay, crate::grid::back_word(browser, pad), browser.chip, now.volume);
     if painted_for != screen.painted_for || fresh {
         screen.painted_for = painted_for;
-        let Layer { canvas, version, .. } = &mut screen.layers[PAGE];
+        screen.begin();
+        let canvas = &mut screen.layers[PAGE].canvas;
         let (fonts, covers) = (&screen.fonts, &*screen.covers);
         canvas.clear();
         // The page's head takes a little of a cover's colour, as the web page's does.
@@ -139,7 +142,7 @@ pub(super) fn panel(screen: &mut Screen, browser: &Browser, library: &Library, n
         if let Some(image) = tint.and_then(|tint| covers.get(&tint.image, side)) {
             canvas.wash([SIDE + 1, 2, PANEL[0] as i32 - SIDE - 3, 300], 12.0, tone(&image), 120);
         }
-        paint_side(canvas, fonts, browser);
+        paint_side(canvas, fonts, browser, pad);
         if checks {
             check_view::paint_page(canvas, fonts, &screen.checks);
         } else {
@@ -157,7 +160,7 @@ pub(super) fn panel(screen: &mut Screen, browser: &Browser, library: &Library, n
                     None => paint_covers(canvas, fonts, covers, browser, &cards, library),
                 },
             }
-            paint_bar(canvas, fonts, covers, now, &screen.player, browser.chip.filter(|_| !peeks));
+            paint_bar(canvas, fonts, covers, now, &screen.player, browser.chip.filter(|_| !peeks), &controls_view::keys(pad, hints));
         }
         let take = match browser.check {
             At::Chip => "Open",
@@ -165,11 +168,10 @@ pub(super) fn panel(screen: &mut Screen, browser: &Browser, library: &Library, n
             At::Elsewhere if browser.on_now => "Pause / play",
             At::Elsewhere => if settings { "Change" } else { "Select" },
         };
-        stay_view::paint(canvas, fonts, &screen.stay, hints, take, crate::grid::back_word(browser), now.episode, on_song);
-        *version += 1;
+        stay_view::paint(canvas, fonts, &screen.stay, hints, take, crate::grid::back_word(browser, pad), now.episode, on_song);
+        screen.finish();
     }
 
-    let on_screen = |[x, y, w, h]: [f32; 4]| [PANEL_AT[0] + x, PANEL_AT[1] + y, w, h];
     let mut sprites = nine(ROUND_AT, on_screen([0.0, 0.0, PANEL[0] as f32, PANEL[1] as f32]), [PAGE_GROUND[0], PAGE_GROUND[1], PAGE_GROUND[2], look.ground.max(222)]);
     let mut over = Vec::new();
     if peeks || checks || browser.chip.is_some() {
@@ -228,9 +230,11 @@ pub(super) fn panel(screen: &mut Screen, browser: &Browser, library: &Library, n
 }
 
 /// Where how far it is ends and how long it is begins, on the bar.
-const TIME_AT: f32 = 252.0;
+const TIME_AT: f32 = 262.0;
+/// Where the volume begins.
+const VOLUME_AT: f32 = 1168.0;
 
-fn paint_side(canvas: &mut Canvas, fonts: &Fonts, browser: &Browser) {
+fn paint_side(canvas: &mut Canvas, fonts: &Fonts, browser: &Browser, pad: bool) {
     crate::ytmusic::draw_sign(canvas, 26.0, 20.0, 32.0);
     canvas.text(fonts, Face::Bold, 23.0, 68.0, 45.0, WHITE, "Music");
     canvas.fill([SIDE, 0, 1, BAR], LINE);
@@ -242,6 +246,14 @@ fn paint_side(canvas: &mut Canvas, fonts: &Fonts, browser: &Browser) {
         }
         kind_sign(canvas, *kind, (x + 28) as f32, y as f32 + h as f32 / 2.0, chosen);
         canvas.text(fonts, if chosen { Face::Bold } else { Face::Regular }, 19.0, (x + 58) as f32, (y + 31) as f32, WHITE, TABS[*kind]);
+    }
+    if pad {
+        // Under the last of them: what turns them.
+        let y = (KIND_TOP + browser.kinds.len() as i32 * KIND_STEP + 14) as f32;
+        key(canvas, fonts, "LB", 24.0, y);
+        let x = 24.0 + key_width(fonts, "LB") + 6.0;
+        key(canvas, fonts, "RB", x, y);
+        canvas.text(fonts, Face::Regular, 16.0, x + key_width(fonts, "RB") + 10.0, y + 19.0, QUIET, "Up / down");
     }
 }
 
@@ -465,23 +477,30 @@ fn paint_large(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now, p
     }
 }
 
-fn paint_bar(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now, player: &crate::remote::View, on: Option<usize>) {
+fn paint_bar(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now, player: &crate::remote::View, on: Option<usize>, keys: &controls_view::Keys) {
     canvas.fill([0, BAR, PANEL[0] as i32, BAR_TALL], BAR_GROUND);
     let cy = (BAR + BAR_TALL / 2) as f32;
     let idle = now.uri.is_empty();
     let ink = if idle { DIM } else { WHITE };
-    skip_sign(canvas, 42.0, cy, 26, false, ink);
+    // Each of the three with its key under it.
+    let sign = cy - 15.0;
+    skip_sign(canvas, 44.0, sign, 22, false, ink);
     if now.paused || idle {
-        canvas.play_sign(84.0, cy - 15.0, 30.0, ink);
+        canvas.play_sign(94.0, sign - 12.0, 24.0, ink);
     } else {
-        canvas.pause_sign(83.0, cy - 14.0, 28.0, ink);
+        canvas.pause_sign(91.0, sign - 11.0, 22.0, ink);
     }
-    skip_sign(canvas, 152.0, cy, 26, true, ink);
+    skip_sign(canvas, 158.0, sign, 22, true, ink);
+    controls_view::before_key(canvas, fonts, &keys.before, 44.0, cy + 4.0);
+    for (name, middle) in [(&keys.pause, 102.0), (&keys.next, 158.0)] {
+        key(canvas, fonts, name, middle - key_width(fonts, name) / 2.0, cy + 4.0);
+    }
+    controls_view::volume(canvas, fonts, keys, now.volume, VOLUME_AT, cy as i32 - 13, 70);
     if idle {
         canvas.text_mid(fonts, Face::Regular, 18.0, PANEL[0] as f32 / 2.0, cy + 6.0, QUIET, "Nothing is playing: pick something above");
     } else {
         canvas.text(fonts, Face::Regular, 17.0, TIME_AT + 6.0, cy + 7.0, QUIET, &format!("/ {}", clock(now.length)));
-        let (left, room) = (560, 560.0);
+        let (left, room) = (440, 640.0);
         cover(canvas, covers, &Entry { image: now.cover.clone(), ..Entry::default() }, left, BAR + 12, 50, 4.0);
         canvas.text_in(fonts, Face::Bold, 18.0, (left + 66) as f32, cy - 2.0, room, WHITE, &cues::clean(&now.title));
         canvas.text_in(fonts, Face::Regular, 16.0, (left + 66) as f32, cy + 20.0, room, QUIET, &cues::clean(&now.by));
@@ -511,6 +530,13 @@ mod tests {
         assert!(within(PLAY) && within(MIX) && MIX[0] + MIX[2] < ROWS_LEFT as f32 && PLAY[0] + PLAY[2] + 10.0 < MIX[0] + 5.0);
         assert!(TOP + 12 + NOW_SIDE as i32 <= BAR && TOP + 46 + (NEXT_SHOWN as i32 + 1) * NEXT_STEP <= BAR && BAR + BAR_TALL <= HINTS_TOP);
         let last = kind_rect(&crate::browse::ORDER, *crate::browse::ORDER.last().unwrap());
-        assert!(last[1] + last[3] <= BAR as f32 && last[0] + last[2] < SIDE as f32);
+        assert!(last[1] + last[3] + 50.0 <= BAR as f32 && last[0] + last[2] < SIDE as f32);
+        // The volume, between the song and the two switches at the bar's end.
+        let fonts = Fonts::load().expect("a font");
+        let keyboard = Hints::keyboard("P".into(), ["PgUp".into(), "PgDn".into()], ["[".into(), "]".into()]);
+        for keys in [controls_view::keys(true, &Hints::pad()), controls_view::keys(false, &keyboard)] {
+            let end = VOLUME_AT + controls_view::volume_width(&fonts, &keys, 70);
+            assert!(end + 8.0 <= switch_at(0)[0] - 25.0, "{end}");
+        }
     }
 }

@@ -92,7 +92,7 @@ mod tests {
     #[test]
     fn the_chip_stands_clear_of_the_kinds_and_the_lines_over_the_foot() {
         let fonts = Fonts::load().expect("a font");
-        let (kind, chip) = (tab_rect(&fonts, &crate::browse::ORDER, SETTINGS), chip_rect(&fonts));
+        let (kind, chip) = (tab_rect(&fonts, &crate::browse::ORDER, SETTINGS, true), chip_rect(&fonts));
         // With the ring of the highlight around each.
         assert!(kind[0] + kind[2] + 5.0 < chip[0] - 5.0, "{kind:?} {chip:?}");
         assert_eq!(chip[0] + chip[2], RIGHT as f32);

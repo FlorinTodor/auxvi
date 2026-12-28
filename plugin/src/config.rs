@@ -44,6 +44,9 @@ pub struct Config {
     /// The station that plays Spotify, through Spotify's own player (Soloist) run beside the game.
     pub spotify: bool,
     pub spotify_name: String,
+    /// The station of the listener's own files, and the folder they are in (empty: Windows' Music folder).
+    pub my_music: bool,
+    pub my_music_folder: PathBuf,
     /// Holds bin\\soloist.exe, data\\ and cache\\. Empty: the folder `soloist` in the plugin's own.
     pub spotify_folder: PathBuf,
     /// The name the car has in the Spotify app's device list.
@@ -160,6 +163,8 @@ impl Default for Config {
             debug: false,
             spotify: true,
             spotify_name: "Spotify".into(),
+            my_music: true,
+            my_music_folder: PathBuf::new(),
             spotify_folder: PathBuf::new(),
             spotify_device: "GTA VI car radio".into(),
             spotify_start: String::new(),
@@ -264,6 +269,10 @@ impl Config {
             "# Spotify app on this PC plays: its sound goes to the radio, not to the speakers, while you".to_string(),
             "# listen to the station. no: the Spotify app is never used.".to_string(),
             format!("spotify_app = {}", yes(self.spotify_app)),
+            "# A second station, My music, plays the songs in a folder of yours. Empty: Windows' own Music folder; another".to_string(),
+            "# one can be chosen in the game too, on that station's Settings page.".to_string(),
+            format!("my_music = {}", yes(self.my_music)),
+            format!("my_music_folder = {}", self.my_music_folder.display()),
             "# Where the music comes from until you set it on the Settings page: Spotify, or YouTube Music (what".to_string(),
             "# its own page plays in a browser window on this PC, opened from the panel in the game).".to_string(),
             format!("source = {}", crate::prefs::SOURCES[self.source]),
@@ -364,6 +373,8 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             "speaker_color" if !value.is_empty() => config.speaker_color = value.to_ascii_uppercase(),
             "speaker_color" => {}
             "spotify" => config.spotify = unless_no,
+            "my_music" => config.my_music = unless_no,
+            "my_music_folder" => config.my_music_folder = PathBuf::from(value),
             "spotify_name" if !value.is_empty() => config.spotify_name = value.to_string(),
             "spotify_device" if !value.is_empty() => config.spotify_device = value.to_string(),
             "spotify_name" | "spotify_device" => {}
@@ -443,7 +454,7 @@ mod tests {
 
     #[test]
     fn the_file_written_reads_back_as_itself() {
-        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, demo_sound: true, spotify_app: false, source: 1, updates: false, phone: false, phone_car: Place { x: 0.7, y: 0.5, w: 0.2, h: 0.6, turn: -2.5 }, phone_foot: Place { turn: 12.0, ..Place::FOOT }, phone_card: true, phone_track: false, phone_pane: Pane { middle: [0.0, 0.004, 0.01], right: [0.035, 0.0, 0.0], up: [0.0, 0.0, 0.07] }, ..Config::default() };
+        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, my_music: false, my_music_folder: "D:\\Songs".into(), spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, demo_sound: true, spotify_app: false, source: 1, updates: false, phone: false, phone_car: Place { x: 0.7, y: 0.5, w: 0.2, h: 0.6, turn: -2.5 }, phone_foot: Place { turn: 12.0, ..Place::FOOT }, phone_card: true, phone_track: false, phone_pane: Pane { middle: [0.0, 0.004, 0.01], right: [0.035, 0.0, 0.0], up: [0.0, 0.0, 0.07] }, ..Config::default() };
         assert_eq!(parse(&config.write()), (config, Vec::new()));
         assert_eq!(parse(&Config::default().write()), (Config::default(), Vec::new()));
         let gain = |text: &str| parse(text).0.spotify_gain;

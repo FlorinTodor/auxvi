@@ -20,7 +20,8 @@ const POOL_COUNT: u64 = 0x0929_CF18;
 const POOLS_MAX: u32 = 240;
 const POOL_PATH_MAX: usize = 0xFB;
 
-pub fn set(manager: u64, ours: &[u32], entries: &[(u32, u32, Option<u64>)]) -> bool {
+/// Puts `entries` among the tiles in place of `ours`: right after the tile of the station `after`, else last.
+pub fn set(manager: u64, ours: &[u32], entries: &[(u32, u32, Option<u64>)], after: Option<u32>) -> bool {
     let Some((table, count)) = table(manager) else {
         return false;
     };
@@ -28,7 +29,8 @@ pub fn set(manager: u64, ours: &[u32], entries: &[(u32, u32, Option<u64>)]) -> b
         return false;
     };
     let mut all: Vec<[u32; ENTRY_WORDS]> = known.iter().copied().filter(|entry| !ours.contains(&entry[0])).collect();
-    all.extend(entries.iter().map(|(station, label, logo)| {
+    let at = after.and_then(|after| all.iter().position(|entry| entry[0] == after)).map_or(all.len(), |at| at + 1);
+    all.splice(at..at, entries.iter().map(|(station, label, logo)| {
         let logo = logo.and_then(shown).unwrap_or(0);
         [*station, *label, logo as u32, (logo >> 32) as u32, 0, 0]
     }));

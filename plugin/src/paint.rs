@@ -29,6 +29,7 @@ pub enum Face {
 }
 
 /// The PC's fonts and the letters drawn with them. Read once: whoever paints shares the one set.
+#[derive(Clone)]
 pub struct Fonts {
     shared: Arc<Shared>,
 }
@@ -258,6 +259,9 @@ impl Canvas {
     /// Empties the picture. One whose pixels were let go (`rest`) has them back here: every painting of
     /// a page begins with this.
     pub fn clear(&mut self) {
+        if crate::brush::takes(self, || crate::brush::Stroke::Clear) {
+            return;
+        }
         let whole = self.width as usize * self.height as usize * 4;
         if self.pixels.len() == whole {
             self.pixels.fill(0);
@@ -277,6 +281,14 @@ impl Canvas {
 
     /// Lays `color` over the pixel, as much as `coverage` (0 to 1) says.
     pub fn blend(&mut self, x: i32, y: i32, color: Color, coverage: f32) {
+        if crate::brush::takes(self, || crate::brush::Stroke::Dot(x, y, color, coverage)) {
+            return;
+        }
+        self.lay(x, y, color, coverage);
+    }
+
+    /// The same, within the strokes here.
+    fn lay(&mut self, x: i32, y: i32, color: Color, coverage: f32) {
         if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
             return;
         }
@@ -294,6 +306,9 @@ impl Canvas {
     }
 
     pub fn fill(&mut self, [x, y, w, h]: [i32; 4], color: Color) {
+        if crate::brush::takes(self, || crate::brush::Stroke::Fill([x, y, w, h], color)) {
+            return;
+        }
         for row in y.max(0)..(y + h).min(self.height as i32) {
             for column in x.max(0)..(x + w).min(self.width as i32) {
                 self.put(column, row, color);
@@ -307,12 +322,15 @@ impl Canvas {
             let at = (y as usize * self.width as usize + x as usize) * 4;
             self.pixels[at..at + 4].copy_from_slice(&color);
         } else {
-            self.blend(x, y, color, 1.0);
+            self.lay(x, y, color, 1.0);
         }
     }
 
     /// A rectangle with its corners rounded by `radius`.
     pub fn round(&mut self, [x, y, w, h]: [i32; 4], radius: f32, color: Color) {
+        if crate::brush::takes(self, || crate::brush::Stroke::Round([x, y, w, h], radius, color)) {
+            return;
+        }
         let edge = radius.min(w as f32 / 2.0).min(h as f32 / 2.0).ceil() as i32 + 1;
         for row in y.max(0)..(y + h).min(self.height as i32) {
             for column in x.max(0)..(x + w).min(self.width as i32) {
@@ -324,7 +342,7 @@ impl Canvas {
                 }
                 let depth = rounded(from_left as f32 + 0.5, from_top as f32 + 0.5, w as f32, h as f32, radius);
                 if depth > -0.5 {
-                    self.blend(column, row, color, depth + 0.5);
+                    self.lay(column, row, color, depth + 0.5);
                 }
             }
         }
@@ -342,7 +360,7 @@ impl Canvas {
                 let depth = rounded(px, py, page[0] + 2.0 * out, page[1] + 2.0 * out, radius + out);
                 let cover = (depth / feather).clamp(0.0, 1.0) * (thick - depth + 0.5).clamp(0.0, 1.0);
                 if cover > 0.0 {
-                    self.blend(x + column, y + row, color, cover);
+                    self.lay(x + column, y + row, color, cover);
                 }
             }
         }
@@ -351,13 +369,16 @@ impl Canvas {
     /// `color` over the rectangle, as strong as `alpha` at its top and thinning to nothing at its foot, the
     /// top corners rounded by `radius`: the tint Spotify's pages have behind their heads.
     pub fn wash(&mut self, [x, y, w, h]: [i32; 4], radius: f32, color: [u8; 3], alpha: u8) {
+        if crate::brush::takes(self, || crate::brush::Stroke::Wash([x, y, w, h], radius, color, alpha)) {
+            return;
+        }
         for row in y.max(0)..(y + h).min(self.height as i32) {
             let strength = (1.0 - (row - y) as f32 / h as f32).powf(1.6) * f32::from(alpha);
             for column in x.max(0)..(x + w).min(self.width as i32) {
                 // Taller than it is, so that only the top corners are rounded.
                 let depth = rounded((column - x) as f32 + 0.5, (row - y) as f32 + 0.5, w as f32, h as f32 + radius * 4.0, radius);
                 if depth > -0.5 {
-                    self.blend(column, row, [color[0], color[1], color[2], strength.round() as u8], depth + 0.5);
+                    self.lay(column, row, [color[0], color[1], color[2], strength.round() as u8], depth + 0.5);
                 }
             }
         }
@@ -365,6 +386,9 @@ impl Canvas {
 
     /// Takes away what is in the rectangle.
     pub fn erase(&mut self, [x, y, w, h]: [i32; 4]) {
+        if crate::brush::takes(self, || crate::brush::Stroke::Erase([x, y, w, h])) {
+            return;
+        }
         for row in y.max(0)..(y + h).min(self.height as i32) {
             let (from, to) = (x.clamp(0, self.width as i32) as usize, (x + w).clamp(0, self.width as i32) as usize);
             let line = row as usize * self.width as usize * 4;
@@ -374,6 +398,9 @@ impl Canvas {
 
     /// Thins what is in the rectangle out towards its foot, to nothing: what goes on below the view.
     pub fn fade(&mut self, [x, y, w, h]: [i32; 4]) {
+        if crate::brush::takes(self, || crate::brush::Stroke::Fade([x, y, w, h])) {
+            return;
+        }
         for row in y.max(0)..(y + h).min(self.height as i32) {
             let keep = 1.0 - (row - y + 1) as f32 / h as f32;
             for column in x.max(0)..(x + w).min(self.width as i32) {
@@ -385,6 +412,9 @@ impl Canvas {
 
     /// The outline, `thick` pixels inwards, of a rectangle with rounded corners.
     pub fn ring(&mut self, [x, y, w, h]: [i32; 4], radius: f32, thick: f32, color: Color) {
+        if crate::brush::takes(self, || crate::brush::Stroke::Ring([x, y, w, h], radius, thick, color)) {
+            return;
+        }
         self.shape([x, y, w, h], color, |px, py| {
             let outer = rounded(px, py, w as f32, h as f32, radius);
             outer.min(thick - outer)
@@ -392,6 +422,9 @@ impl Canvas {
     }
 
     pub fn circle(&mut self, cx: f32, cy: f32, radius: f32, color: Color) {
+        if crate::brush::takes(self, || crate::brush::Stroke::Circle([cx, cy, radius], color)) {
+            return;
+        }
         let side = (radius * 2.0).ceil() as i32 + 2;
         let (x, y) = ((cx - radius).floor() as i32 - 1, (cy - radius).floor() as i32 - 1);
         self.shape([x, y, side, side], color, |px, py| radius - ((px + x as f32 - cx).powi(2) + (py + y as f32 - cy).powi(2)).sqrt());
@@ -399,6 +432,9 @@ impl Canvas {
 
     /// A triangle pointing right (the play sign), in the square of `side` at `x`, `y`.
     pub fn play_sign(&mut self, x: f32, y: f32, side: f32, color: Color) {
+        if crate::brush::takes(self, || crate::brush::Stroke::Play([x, y, side], color)) {
+            return;
+        }
         let (left, tip) = (side * 0.16, side * 0.94);
         let slope = side / 2.0 / (tip - left);
         let norm = (1.0 + slope * slope).sqrt();
@@ -411,6 +447,9 @@ impl Canvas {
 
     /// Two upright bars (the pause sign), in the square of `side` at `x`, `y`.
     pub fn pause_sign(&mut self, x: f32, y: f32, side: f32, color: Color) {
+        if crate::brush::takes(self, || crate::brush::Stroke::Pause([x, y, side], color)) {
+            return;
+        }
         let bar = (side * 0.3).round() as i32;
         self.fill([(x + side * 0.12) as i32, y as i32, bar, side as i32], color);
         self.fill([(x + side * 0.88) as i32 - bar, y as i32, bar, side as i32], color);
@@ -423,14 +462,17 @@ impl Canvas {
             for column in x.max(0)..(x + w).min(self.width as i32) {
                 let depth = inside((column - x) as f32 + 0.5, (row - y) as f32 + 0.5);
                 if depth > -0.5 {
-                    self.blend(column, row, color, depth + 0.5);
+                    self.lay(column, row, color, depth + 0.5);
                 }
             }
         }
     }
 
     /// `image` as it is, its corners rounded by `radius`, its top left at `x`, `y`.
-    pub fn image(&mut self, image: &RgbaImage, x: i32, y: i32, radius: f32) {
+    pub fn image(&mut self, image: &Arc<RgbaImage>, x: i32, y: i32, radius: f32) {
+        if crate::brush::takes(self, || crate::brush::Stroke::Image(image.clone(), x, y, radius)) {
+            return;
+        }
         let (w, h) = image.dimensions();
         let edge = radius.ceil() as u32 + 1;
         for (column, row, pixel) in image.enumerate_pixels() {
@@ -446,13 +488,16 @@ impl Canvas {
             }
             let depth = rounded(column as f32 + 0.5, row as f32 + 0.5, w as f32, h as f32, radius);
             if depth > -0.5 {
-                self.blend(px, py, pixel.0, depth + 0.5);
+                self.lay(px, py, pixel.0, depth + 0.5);
             }
         }
     }
 
     /// Writes `text` from `x`, with its baseline at `baseline`. Gives where it ended.
     pub fn text(&mut self, fonts: &Fonts, face: Face, size: f32, x: f32, baseline: f32, color: Color, text: &str) -> f32 {
+        if crate::brush::takes(self, || crate::brush::Stroke::Text(fonts.clone(), face, size, [x, baseline], color, text.to_string())) {
+            return x + fonts.width(face, size, text);
+        }
         let mut pen = x;
         for letter in text.chars() {
             let glyph = fonts.glyph(face, letter, size);
@@ -461,7 +506,7 @@ impl Canvas {
                 for column in 0..glyph.width {
                     let coverage = glyph.coverage[row * glyph.width + column];
                     if coverage > 0 {
-                        self.blend(left + column as i32, top + row as i32, color, f32::from(coverage) / 255.0);
+                        self.lay(left + column as i32, top + row as i32, color, f32::from(coverage) / 255.0);
                     }
                 }
             }
@@ -492,7 +537,7 @@ impl Canvas {
                 let sy = ((v * other.height as f32) as usize).min(other.height as usize - 1);
                 let at = (sy * other.width as usize + sx) * 4;
                 let tinted = [0, 1, 2, 3].map(|channel| (u16::from(other.pixels[at + channel]) * u16::from(color[channel]) / 255) as u8);
-                self.blend(column, row, tinted, 1.0);
+                self.lay(column, row, tinted, 1.0);
             }
         }
     }

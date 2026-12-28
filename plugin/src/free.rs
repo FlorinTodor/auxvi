@@ -11,6 +11,11 @@ use serde_json::Value;
 
 use crate::webapi::Entry;
 
+/// The songs of a public playlist, off its page.
+pub fn on_its_page(uri: &str) -> Result<Vec<Entry>, String> {
+    Free::new(std::env::temp_dir(), |_| {}).tracks(uri)
+}
+
 /// The card that adds what was copied.
 pub const ADD: &str = "add:playlist";
 /// Those there from the start: Spotify's own.

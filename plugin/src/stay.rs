@@ -11,9 +11,10 @@
 //!
 //! That is a keyboard's way. On a pad the listener holds D-pad Left the whole time (`holding`), as the game's
 //! own radio menu wants it, and lets go of it to be rid of all of it. The left thumb being there, the right
-//! stick moves: down goes in, then it moves in four directions; A takes, B goes back and, from the row of
-//! kinds, gives the stick back to the radio menu. X pauses, Y is the next track. A thumb that rolls over the
-//! D-pad moves too, and has not let go.
+//! stick moves: down goes in, on to the first thing of the page, then it moves in four directions; LB and RB
+//! turn to the kind before and after; A takes, B goes back and, with nothing opened, gives the stick back to the
+//! radio menu. X pauses, Y is the next track and kept down the previous one, B with LT or RT the volume: these
+//! three also while the menu is only held open. A thumb that rolls over the D-pad moves too, and has not let go.
 
 use std::time::{Duration, Instant};
 
@@ -52,6 +53,10 @@ const REPEAT_EVERY: Duration = Duration::from_millis(110);
 const LONG: Duration = Duration::from_millis(600);
 /// No frame of the game for this long: it stood still. Its pause menu was open, or a shader was compiled in play.
 const STOOD_STILL: Duration = Duration::from_millis(500);
+/// B held this long over a trigger that was down before it: the volume is meant, not a step back while driving.
+const TAKE_OVER: Duration = Duration::from_millis(300);
+/// Two presses of Y within this time are one asking for the previous track.
+const TWICE: Duration = Duration::from_millis(350);
 /// How much of the panel is left at the end of its fading.
 const FADED: f32 = 0.2;
 
@@ -139,27 +144,36 @@ pub struct Pad {
     /// others, and A or B right after a push is a press of its own.
     holding: bool,
     /// RT (true) or LT pulled while B was held, and when it next turns the volume. Until it is let go it is the
-    /// panel's: the car must not feel it.
-    trigger: Option<(bool, Instant)>,
+    /// panel's: the car must not feel it. The last: it was down before B, and is the car's again without it.
+    trigger: Option<(bool, Instant, bool)>,
 }
 
 impl Pad {
     /// B held and RT pulled: louder; LT: quieter; and on while it is kept down. A trigger that was down before
-    /// B is the listener driving, and stays the game's.
+    /// B is the listener driving: it counts once B is held for longer than a step back takes.
     fn triggers(&mut self, fresh: &[u32], down: impl Fn(u32) -> bool, now: Instant) -> Option<Did> {
         let key = |up: bool| if up { keys::PAD_RT } else { keys::PAD_LT };
-        self.trigger = self.trigger.filter(|(up, _)| down(key(*up)));
-        let Some((true, used, _)) = &mut self.held else {
+        let b_held = matches!(self.held, Some((true, ..)));
+        self.trigger = self.trigger.filter(|(up, _, before)| down(key(*up)) && (b_held || !before));
+        let Some((true, used, since)) = &mut self.held else {
             return None;
         };
         if let Some(up) = [true, false].into_iter().find(|up| fresh.contains(&key(*up))) {
             *used = true;
-            self.trigger = Some((up, now + REPEAT_AFTER));
+            self.trigger = Some((up, now + REPEAT_AFTER, false));
             return Some(Did::Volume(up));
         }
-        let (up, at) = self.trigger?;
+        if !*used
+            && now.duration_since(*since) >= TAKE_OVER
+            && let Some(up) = [true, false].into_iter().find(|up| down(key(*up)))
+        {
+            *used = true;
+            self.trigger = Some((up, now + REPEAT_AFTER, true));
+            return Some(Did::Volume(up));
+        }
+        let (up, at, before) = self.trigger?;
         (now >= at).then(|| {
-            self.trigger = Some((up, now + REPEAT_EVERY));
+            self.trigger = Some((up, now + REPEAT_EVERY, before));
             Did::Volume(up)
         })
     }
@@ -319,6 +333,15 @@ pub enum Foot {
     Inside { pad: bool, lasts: Option<u64> },
 }
 
+impl Foot {
+    /// The listener uses a pad.
+    pub fn pad(&self) -> bool {
+        match self {
+            Foot::Peek { pad } | Foot::Inside { pad, .. } => *pad,
+        }
+    }
+}
+
 impl Default for Foot {
     fn default() -> Foot {
         Foot::Inside { pad: true, lasts: None }
@@ -356,6 +379,8 @@ pub struct Stay {
     frame_at: Option<Instant>,
     /// Where the highlight was before the last move, to take the move back.
     before: Option<Place>,
+    /// Y was pressed once: when. A second press soon after makes it the previous track.
+    y: Option<Instant>,
 }
 
 impl Stay {
@@ -372,15 +397,17 @@ impl Stay {
     /// What the game is to be told of the buttons in this frame.
     pub fn told(&self) -> Told {
         const PANELS: u16 = hold::UP | hold::DOWN | hold::RIGHT | hold::A | hold::B;
-        const HELD: u16 = PANELS | hold::X | hold::Y;
+        const HELD: u16 = PANELS | hold::X | hold::Y | hold::LB | hold::RB | hold::RS;
         let told = match self.phase {
             Phase::Inside if self.holding => Told { hidden: HELD, menu: true, stick: Stick::Hidden, triggers: false },
             // Just come from the panel: what is still pressed was meant for it.
             _ if self.letting_go && self.holding => Told { hidden: HELD, menu: false, stick: Stick::Hidden, triggers: false },
             // The menu fades with the panel, and Down may still go in.
             Phase::Inside | Phase::Leaving(_) => Told { hidden: PANELS, menu: true, stick: Stick::Seen, triggers: false },
-            // A is the game's there (it switches the radio off), and Left the listener's own. Down goes in.
-            Phase::Peek => Told { hidden: hold::DOWN, menu: false, stick: Stick::NoDown, triggers: false },
+            // A is the game's there (it switches the radio off), LB and RB too (the stations), and Left the
+            // listener's own. The right stick pressed in opens the panel (a keyboard: Down); pushed down, as a thumb
+            // that presses it easily does, it would leave the radio for what is on demand. B is the volume's.
+            Phase::Peek => Told { hidden: hold::DOWN | hold::B | hold::RS, menu: false, stick: Stick::NoDown, triggers: false },
             _ if self.letting_go => Told { hidden: PANELS | hold::LEFT, menu: false, stick: Stick::Seen, triggers: false },
             _ => Told::default(),
         };
@@ -421,7 +448,7 @@ impl Stay {
         let stood_still = self.frame_at.replace(now).is_some_and(|at| now.duration_since(at) > STOOD_STILL);
         // On a pad Left is the menu's and stays down: it is not among what has to be let go.
         let still = |key: &u32| !(self.holding && *key == keys::LEFT) && (input.down)(*key);
-        self.letting_go = self.letting_go && !stood_still && (KEYS.iter().chain(&[keys::ESCAPE]).any(still) || (self.holding && keys::STICK.iter().chain(&[keys::PAD_X, keys::PAD_Y]).any(still)));
+        self.letting_go = self.letting_go && !stood_still && (KEYS.iter().chain(&[keys::ESCAPE]).any(still) || (self.holding && keys::STICK.iter().chain(&[keys::PAD_X, keys::PAD_Y, keys::PAD_LB, keys::PAD_RB, keys::PAD_RS]).any(still)));
         let over = match self.phase {
             Phase::Away => None,
             _ if !facts.tuned => Some(Why::TunedAway),
@@ -442,7 +469,7 @@ impl Stay {
             return self.inside(browser, library, input, facts, now);
         }
         if input.toggle && facts.in_car {
-            return self.enter(browser, input, false, now);
+            return self.enter(browser, library, input, false, now);
         }
         let went_down = |key: u32| input.fresh.contains(&key);
         match self.phase {
@@ -453,11 +480,10 @@ impl Stay {
                 browser.look();
                 return vec![Act::Shown];
             }
-            Phase::Peek | Phase::Leaving(_) if went_down(keys::DOWN) => return self.enter(browser, input, input.pad, now),
-            Phase::Peek if input.held && went_down(keys::STICK_DOWN) => return self.enter(browser, input, true, now),
+            Phase::Peek | Phase::Leaving(_) if !input.pad && went_down(keys::DOWN) => return self.enter(browser, library, input, false, now),
+            Phase::Peek if input.held && went_down(keys::PAD_RS) => return self.enter(browser, library, input, true, now),
             Phase::Peek if !input.held => self.phase = Phase::Leaving(now),
-            Phase::Peek if input.x => return vec![Act::Pause],
-            Phase::Peek if input.y => return vec![Act::Track(true)],
+            Phase::Peek => return self.playing(input, now),
             Phase::Leaving(_) if input.held => self.phase = Phase::Peek,
             // Another button: the listener is back in the game, which gets it as soon as it is let have it.
             Phase::Leaving(since) if now.duration_since(since) >= GRACE || input.fresh.iter().any(|key| button(*key, input.pad).is_some()) => return self.leave(Why::LetGo),
@@ -466,8 +492,39 @@ impl Stay {
         Vec::new()
     }
 
-    fn enter(&mut self, browser: &mut Browser, input: &Input, holding: bool, now: Instant) -> Vec<Act> {
+    /// X, Y, and on a pad B with a trigger: what they do to what plays, in the panel and before it.
+    fn playing(&mut self, input: &Input, now: Instant) -> Vec<Act> {
+        let mut acts: Vec<Act> = input.x.then_some(Act::Pause).into_iter().collect();
+        acts.extend(self.y(input, now));
+        if self.phase == Phase::Peek && input.pad {
+            let b: Vec<Button> = input.fresh.iter().filter_map(|key| button(*key, true)).filter(|button| *button == Button::Back).collect();
+            // Alone it does nothing here.
+            self.pad.update(&b, |button| button == Button::Back && is_down(button, input.down), now);
+            if let Some(Did::Volume(up)) = self.pad.triggers(input.fresh, input.down, now) {
+                acts.push(Act::Volume(up));
+            }
+        }
+        acts
+    }
+
+    /// Y once is the next track, twice the previous one: once is known when no second press came.
+    fn y(&mut self, input: &Input, now: Instant) -> Option<Act> {
+        if input.y {
+            if self.y.take().is_some() {
+                return Some(Act::Track(false));
+            }
+            self.y = Some(now);
+            return None;
+        }
+        self.y.take_if(|at| now.duration_since(*at) >= TWICE).map(|_| Act::Track(true))
+    }
+
+    fn enter(&mut self, browser: &mut Browser, library: &Library, input: &Input, holding: bool, now: Instant) -> Vec<Act> {
         browser.enter();
+        if holding {
+            // LB and RB turn the kinds: the stick is on the page at once.
+            grid::to_page(browser, library);
+        }
         (self.phase, self.pad, self.pressed_at, self.closes_at, self.before) = (Phase::Inside, Pad { holding, ..Pad::default() }, Some(now), None, None);
         (self.holding, self.let_go, self.letting_go) = (holding, None, false);
         // The press that went in is no step.
@@ -477,10 +534,12 @@ impl Stay {
 
     fn leave(&mut self, why: Why) -> Vec<Act> {
         let shown = self.is_shown();
-        self.letting_go = why == Why::Closed || (self.is_inside() && self.holding);
+        self.letting_go = why == Why::Closed || (self.is_inside() && self.holding) || self.pad.held.is_some();
         self.let_go = None;
+        // Pressed once and the menu let go before it was known to be no double press: it is the next track.
+        let next = self.y.take().filter(|_| why == Why::LetGo).map(|_| Act::Track(true));
         (self.phase, self.pad, self.closes_at, self.before) = (Phase::Away, Pad::default(), None, None);
-        if shown { vec![Act::Gone(why)] } else { Vec::new() }
+        if shown { next.into_iter().chain([Act::Gone(why)]).collect() } else { Vec::new() }
     }
 
     /// On a pad, in the panel: whether the left thumb still holds the menu, and the D-pad's direction it has
@@ -508,8 +567,13 @@ impl Stay {
                 let over = self.let_go.is_some_and(|since| now.duration_since(since) >= SLIP);
                 return if over { self.leave(Why::LetGo) } else { acts };
             }
-            acts.extend(input.x.then_some(Act::Pause));
-            acts.extend(input.y.then_some(Act::Track(true)));
+            acts.extend(self.playing(input, now));
+            for next in input.fresh.iter().filter_map(|key| [(keys::PAD_LB, false), (keys::PAD_RB, true)].into_iter().find(|(button, _)| button == key)).map(|(_, next)| next) {
+                if grid::turn(browser, library, next) {
+                    self.before = None;
+                    acts.push(Act::Moved);
+                }
+            }
             let arrows = &KEYS[..4];
             let fresh: Vec<Button> = rolled.into_iter().chain(input.fresh.iter().filter(|key| !arrows.contains(key)).filter_map(|key| button(*key, true))).collect();
             let rolled = self.rolled.and_then(|key| button(key, true));
@@ -550,7 +614,7 @@ impl Stay {
                     browser.search.key(Typed::Backspace, library);
                     Act::Moved
                 }
-                Did::Back if !grid::back(browser) => Act::Moved,
+                Did::Back if !(self.holding && grid::at_top(browser)) && !grid::back(browser) => Act::Moved,
                 // Left is still held: the radio menu is the game's again, and the way in is where it was.
                 Did::Back | Did::Close if self.holding => {
                     (self.phase, self.letting_go) = (Phase::Peek, true);

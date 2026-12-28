@@ -21,7 +21,8 @@ pub(super) fn panel(screen: &mut Screen, at: usize, hints: &Hints, look: Look, f
     let painted_for = format!("choose {first} {hints:?} {:?}", screen.stay);
     if painted_for != screen.painted_for {
         screen.painted_for = painted_for;
-        let Layer { canvas, version, .. } = &mut screen.layers[PAGE];
+        screen.begin();
+        let canvas = &mut screen.layers[PAGE].canvas;
         let fonts = &screen.fonts;
         canvas.clear();
         let middle = PANEL[0] as f32 / 2.0;
@@ -42,9 +43,8 @@ pub(super) fn panel(screen: &mut Screen, at: usize, hints: &Hints, look: Look, f
             canvas.text_mid(fonts, Face::Bold, 18.0, (x + 124) as f32 + wide as f32 / 2.0, (y + 181) as f32, if paid { BLACK } else { WHITE }, DOES[card]);
         }
         stay_view::paint(canvas, fonts, &screen.stay, hints, "Choose", if first { "Close" } else { "Back" }, false, false);
-        *version += 1;
+        screen.finish();
     }
-    let on_screen = |[x, y, w, h]: [f32; 4]| [PANEL_AT[0] + x, PANEL_AT[1] + y, w, h];
     let all = [0.0, 0.0, PANEL[0] as f32, PANEL[1] as f32];
     let mut sprites = nine(ROUND_AT, on_screen(all), [GROUND[0], GROUND[1], GROUND[2], look.ground.max(205)]);
     let peeks = matches!(screen.stay, crate::stay::Foot::Peek { .. });
