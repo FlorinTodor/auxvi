@@ -41,6 +41,8 @@ static STOP_APP: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // With a PlayStation pad's signs.
+    spotify_radio::sony::SHOWN.store(std::env::var_os("UISHOT_SONY").is_some(), Ordering::Relaxed);
     if args.len() == 6 && args[1] == "local" {
         return local(&args[2], &args[3], Path::new(&args[4]), &args[5]);
     }

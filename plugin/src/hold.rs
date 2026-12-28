@@ -111,7 +111,7 @@ pub fn ask(told: Told, pad: bool) {
     ASKED_AT.store(if told == Told::default() { 0 } else { now() }, Ordering::Release);
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     unsafe { GetTickCount64() }
 }
 
@@ -120,8 +120,24 @@ fn wanted() -> bool {
     at != 0 && now().saturating_sub(at) < STALE.as_millis() as u64
 }
 
+/// What a pad's report is to be edited with: the hidden buttons, the menu's held, the stick, the triggers.
+pub fn for_pad() -> Option<(u16, bool, u8, bool)> {
+    wanted().then(|| (HIDDEN.load(Ordering::Relaxed), MENU_PAD.load(Ordering::Relaxed), STICK.load(Ordering::Relaxed), TRIGGERS.load(Ordering::Relaxed)))
+}
+
+/// Takes one pointer out again if it still stands as it was put in. True when it had been put in.
+pub unsafe fn take_out(at: &AtomicUsize, ours: usize, real: &AtomicUsize) -> bool {
+    let place = at.swap(0, Ordering::SeqCst) as *mut usize;
+    unsafe {
+        if !place.is_null() && (*place.cast::<AtomicUsize>()).load(Ordering::SeqCst) == ours {
+            write(place, real.load(Ordering::SeqCst));
+        }
+    }
+    !place.is_null()
+}
+
 /// The buttons that are down, as the game is told of them.
-fn edited(buttons: u16, hidden: u16, menu: bool) -> u16 {
+pub fn edited(buttons: u16, hidden: u16, menu: bool) -> u16 {
     (buttons & !hidden) | if menu { LEFT } else { 0 }
 }
 
@@ -284,7 +300,7 @@ pub fn uninstall() {
     }
 }
 
-unsafe fn put(place: *mut usize, ours: usize, real: &AtomicUsize, at: &AtomicUsize) {
+pub unsafe fn put(place: *mut usize, ours: usize, real: &AtomicUsize, at: &AtomicUsize) {
     unsafe {
         let before = (*place.cast::<AtomicUsize>()).load(Ordering::SeqCst);
         if before == 0 || before == ours {
@@ -343,7 +359,7 @@ unsafe fn image_size(module: *const c_void) -> Option<usize> {
 }
 
 /// Where the runner's own program keeps the address of the function it imports by this name.
-unsafe fn import(wanted: &CStr) -> Option<*mut usize> {
+pub unsafe fn import(wanted: &CStr) -> Option<*mut usize> {
     unsafe {
         let base = GetModuleHandleW(std::ptr::null()).cast::<u8>();
         let size = image_size(base.cast())?;

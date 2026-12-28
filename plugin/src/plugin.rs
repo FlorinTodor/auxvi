@@ -98,6 +98,7 @@ fn load(module: *mut c_void) {
 
 fn unload(module: *mut c_void) {
     crate::hold::uninstall();
+    crate::sony::uninstall();
     vicehook::off_keys(keys::on_key);
     let mut line = LINE.swap(0, Ordering::SeqCst);
     larp::subtitle::clear(&mut line);
@@ -124,6 +125,7 @@ extern "C" fn run() {
         return;
     }
     vicehook::log(crate::update::MARK);
+    vicehook::log(&format!("pad: a PlayStation pad the runner reads is looked at: {}", crate::sony::install()));
     let (config, unknown) = Config::load(&folder::plugin().join(config::FILE));
     let unknown = crate::mem::take(unknown);
     for line in unknown {

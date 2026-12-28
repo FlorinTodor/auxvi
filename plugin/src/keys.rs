@@ -169,9 +169,13 @@ impl Keyboard {
         let bits = |(buttons, lt, rt): (u16, u8, u8)| (buttons & 0xF3FF) | if pulled(lt, held_lt) { 0x0400 } else { 0 } | if pulled(rt, held_rt) { 0x0800 } else { 0 };
         let loader = crate::vicehook::pad_state();
         let by_loader = loader.as_ref().map(|pad| bits((pad.buttons, pad.left_trigger, pad.right_trigger)));
-        let windows = xinput::read();
+        let by_xinput = xinput::read();
+        let windows = by_xinput.or_else(crate::sony::read);
+        if windows.is_some() {
+            crate::sony::SHOWN.store(by_xinput.is_none(), std::sync::atomic::Ordering::Relaxed);
+        }
         let by_windows = windows.map(|(buttons, lt, rt, _)| bits((buttons, lt, rt)));
-        // Neither has one: a DualSense, say, which the runner reads through SDL. It is read from there.
+        // None of them has one: a Switch pad, say, which the runner reads through SDL. It is read from there.
         let by_runner = if windows.is_none() && loader.is_none() {
             crate::hold::install();
             crate::hold::seen()
@@ -196,7 +200,7 @@ impl Keyboard {
             crate::vicehook::log(match (by_loader.is_some(), by_windows.is_some()) {
                 (true, true) => "pad: the loader and Windows both see a pad: reading it from Windows",
                 (true, false) => "pad: the loader sees a pad, Windows' XInput does not: reading it through the loader",
-                (false, true) => "pad: the loader sees no pad, Windows does: reading it from Windows",
+                (false, true) => "pad: the loader sees no pad, Windows or the runner (a PlayStation pad) does: reading it from there",
                 (false, false) => "pad: neither the loader nor Windows sees a pad: only the loader's key events remain",
             });
         }
