@@ -8,9 +8,9 @@
 
 **[Website](https://menfaman.github.io/auxvi/)** · **[Download](https://github.com/MenfaMAN/auxvi/releases/latest)** · [Install](#install) · [What you get](#what-you-get) · [Controls](#controls)
 
-**[Watch the film (1:18)](https://youtu.be/A9PV9_jQxY8)** · **[How to install (53 s)](https://youtu.be/WigmlOBnSEs)** · [Short](https://youtube.com/shorts/h6WOhG_6kD0) · [Saving a song from the radio (12 s)](https://youtube.com/shorts/YO6rfU5Qx7M)
+**[Watch the film (2:41)](https://youtu.be/J1ej7JA5rho)** · **[How to install (53 s)](https://youtu.be/WigmlOBnSEs)** · [Short](https://youtube.com/shorts/lzcNYKhkp1g) · [Saving a song from the radio (12 s)](https://youtube.com/shorts/YO6rfU5Qx7M)
 
-[![Watch the film: your playlists on GTA VI's radio, in the car and on foot](docs/media/film.jpg)](https://youtu.be/A9PV9_jQxY8)
+[![Watch the film: your playlists on GTA VI's radio, in the car and on foot](docs/media/film-0100.jpg)](https://youtu.be/J1ej7JA5rho)
 
 Most Spotify mods add a station that plays whatever the desktop app is playing: to change the playlist you
 leave the game. **AuxVI puts the library itself in the radio menu.** Hold D-pad Left on the Spotify station
