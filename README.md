@@ -20,6 +20,7 @@ and your playlists, albums, podcasts and search open right under the radio bar.
 
 - **Browse while you drive.** Home, Search, Playlists, Podcasts and Albums as covers. Hold D-pad Left, press
   the right stick in, move with it, `LB` and `RB` change the page, `A` plays. The triggers stay the car's.
+  Xbox and PlayStation controllers, or the keyboard.
 - **See what plays while you drive.** New in 0.10.0: a small widget on the map names the song, and the
   game's own windows (the next turn, for one) move up on top of it. It can be switched off in the panel's Settings (**Driving widget**).
 - **Your own files too.** New in 0.10.0: **My music**, a second station that plays the MP3, FLAC, WAV, OGG and M4A files
@@ -474,9 +475,9 @@ take up to a quarter of a minute.
   API key for it from Spotify for Developers. The settings page in the game leads you to both.
 - Windows. To build it yourself also [Rust](https://rustup.rs) and Python 3.11 or later; the
   [download](#install) needs neither.
-- A pad is optional; the mod was built and tried with an Xbox Series pad. A DualShock 4 works too where the runner
-  reads it by itself (seen on a build of VODKA 0.9.2, over Bluetooth). A DualSense is read the same way, not yet tried
-  with a real one.
+- A controller is optional. Tried in the game: an Xbox Series pad, a DualSense (Vodka Continued, over USB and Bluetooth)
+  and a DualShock 4 (a build of VODKA 0.9.2, over Bluetooth). The panel shows the signs of the one you hold. Ports that
+  read PlayStation controllers in another way may still miss them: then please open an issue with your `vise.log`.
 
 Want a look first? Install with `--demo` (or set `demo = yes` in the settings file): the panel shows
 the demo library of the pictures above and works without Spotify, Soloist or an account. Nothing is
